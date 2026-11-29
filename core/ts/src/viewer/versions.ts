@@ -1,18 +1,19 @@
 /**
- * The version list: the items of `modes.ts`, newest at the top. Click or
- * Up/Down selects an item and goes to its last tick (looking back); "back to
- * now" returns to following. Only the visible rows are in the page (a simple
- * windowing at a fixed row height). Reads the entries and the focus state; changes
- * nothing but through the session.
+ * The version list: the items of `modes.ts`, newest at the top, one line each
+ * (time, kind, cell, author, result, and the change bar). Click or Up/Down
+ * selects an item and goes to its last tick (looking back). Only the selected row is open, with the detail the
+ * owner of the list draws under its line. Only the visible rows are in the page
+ * (a simple windowing at a fixed line height; the open row adds its measured
+ * height). Reads the entries and the focus state; changes nothing but through
+ * the session.
  */
 import type { ContextEntry } from './context';
 import type { Session } from './session';
-import { renderIcon } from './icons';
 import { versions as versionItems } from './modes';
 import type { VersionItem, VersionMode } from './modes';
 import type { CellNamer } from './cellname';
 
-export const ROW_HEIGHT = 46;
+export const ROW_HEIGHT = 30;
 const OVERSCAN = 4;
 const FALLBACK_HEIGHT = 600;
 
@@ -20,14 +21,51 @@ export interface VersionList {
   setEntries(entries: readonly ContextEntry[]): void;
   /** Draws again, for when the list has just become visible. */
   refresh(): void;
+  /** Sets the grouping (the shell's shared choice). */
+  setMode(mode: VersionMode): void;
 }
 
 /** What the "changes" view adds to the shared list: another title and a part at the end of each row. */
 export interface VersionListOptions {
   title?: string;
   decorate?: (item: VersionItem) => Element | null;
+  /** The result at the end of a point's line (counts, ok, error), when known. */
+  result?: (item: VersionItem) => string | null;
+  /** What opens under the selected row; the same element should come back for the same selection. */
+  detail?: (item: VersionItem, ctx: RowContext) => HTMLElement | null;
   /** How a row names its cell; the default shows the id. */
   cellName?: CellNamer;
+}
+
+/** What the row's owner can ask of the list while drawing a detail. */
+export interface RowContext {
+  /** Draws the list again, for when the detail has changed size. */
+  redraw(): void;
+  /** Selects a point inside the open row (a session's point). */
+  choose(item: VersionItem): void;
+}
+
+const KIND_WORD: Record<string, string> = {
+  edit: 'Edit',
+  insert: 'Add',
+  delete: 'Remove',
+  move: 'Move',
+  type: 'Type',
+  run_ok: 'Run',
+  run_error: 'Run',
+  run_interrupted: 'Run',
+  kernel_restart: 'Restart',
+  branch_point: 'Branch',
+  outside: 'Outside',
+  gap: 'Gap',
+  session: 'Session',
+  chat_prompt: 'Prompt',
+  chat_reply: 'Reply'
+};
+
+/** The kind word of a point's line. */
+export function kindWord(kind: string): string {
+  return KIND_WORD[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
 const AUTHOR_TEXT: Record<string, string> = {
@@ -57,7 +95,12 @@ export function formatTime(ms: number): string {
   return new Date(ms).toISOString().slice(5, 19).replace('T', ' ');
 }
 
-const QUIET_UNKNOWN = /^(run_|chat_|kernel_|snapshot$)/;
+/** HH:MM, as a line shows it. */
+export function clockTime(ms: number): string {
+  return new Date(ms).toISOString().slice(11, 16);
+}
+
+const QUIET_UNKNOWN = /^(run_|chat_|kernel_|snapshot$|branch_|gap$)/;
 
 /** The author chip; absent for an unknown author on run, chat, snapshot and kernel rows. */
 function authorChip(item: VersionItem): HTMLElement | null {
@@ -72,6 +115,52 @@ function authorChip(item: VersionItem): HTMLElement | null {
     `bv-chip bv-chip-${tone}`,
     item.confidence === 'guess' ? `${text} · guess` : text
   );
+}
+
+/** The one line of a point: time, kind, cell, author, result, then `extra` (the change bar). */
+export function pointLine(
+  item: VersionItem,
+  cellName: CellNamer | undefined,
+  result: string | null,
+  extra: Element | null
+): HTMLElement {
+  const line = el('div', 'bv-version-line');
+  if (item.kind === 'session') {
+    // A session has no one time, author or cell: its span and its counts.
+    const cut = item.summary.lastIndexOf(' · ');
+    line.append(
+      el('span', 'bv-vl-kind', 'Session'),
+      el(
+        'span',
+        'bv-vl-cell',
+        cut > 0 ? item.summary.slice('session · '.length, cut) : item.summary
+      ),
+      el('span', 'bv-vl-result', cut > 0 ? item.summary.slice(cut + 3) : '')
+    );
+    line.title = item.summary;
+  } else {
+    const id = item.cells[0];
+    const full = id && cellName ? cellName(id, item.cellIndex) : '';
+    // The line holds the place ("cell 6"); the first line of code is in the tooltip.
+    const name = full.split(' \u00b7 ')[0];
+    const chip = authorChip(item);
+    line.title = full;
+    line.append(
+      el('span', 'bv-vl-time', clockTime(item.timeMs)),
+      el('span', 'bv-vl-kind', kindWord(item.kind)),
+      el('span', 'bv-vl-cell', name)
+    );
+    if (chip) {
+      line.append(chip);
+    }
+    if (result) {
+      line.append(el('span', 'bv-vl-result', result));
+    }
+  }
+  if (extra) {
+    line.append(extra);
+  }
+  return line;
 }
 
 export function createVersions(
@@ -89,26 +178,9 @@ export function createVersions(
   target.replaceChildren();
   const head = el('div', 'bv-versions-head');
   const title = el('div', 'bv-label', options.title ?? 'versions');
-  const now = el('button', 'bv-button', 'back to now');
-  now.type = 'button';
-  const switcher = el('div', 'bv-segmented');
-  switcher.setAttribute('role', 'group');
-  switcher.setAttribute('aria-label', 'version list mode');
-  const buttons = new Map<VersionMode, HTMLButtonElement>();
-  for (const [m, label] of [
-    ['grouped', 'grouped'],
-    ['every', 'every step'],
-    ['sessions', 'by session']
-  ] as const) {
-    const b = el('button', 'bv-segment', label);
-    b.type = 'button';
-    b.addEventListener('click', () => setMode(m));
-    buttons.set(m, b);
-    switcher.append(b);
-  }
   const top = el('div', 'bv-versions-top');
-  top.append(title, now);
-  head.append(top, switcher);
+  top.append(title);
+  head.append(top);
   const list = el('div', 'bv-version-list');
   list.tabIndex = 0;
   list.setAttribute('role', 'listbox');
@@ -120,11 +192,16 @@ export function createVersions(
 
   const selectedIndex = (): number => {
     const sel = session.focus.get().selected;
-    return sel
-      ? newestFirst.findIndex(
-          i => i.firstTick <= sel.firstTick && sel.firstTick <= i.lastTick
-        )
-      : -1;
+    if (!sel) {
+      return -1;
+    }
+    const inside = newestFirst.findIndex(
+      i => i.firstTick <= sel.firstTick && sel.firstTick <= i.lastTick
+    );
+    // A hidden entry makes no item: the item at or before it stands for it.
+    return inside >= 0
+      ? inside
+      : newestFirst.findIndex(i => i.lastTick <= sel.firstTick);
   };
 
   function choose(item: VersionItem): void {
@@ -136,55 +213,58 @@ export function createVersions(
     session.focus.goto(session.view().branchId, item.lastTick);
   }
 
-  function row(item: VersionItem, i: number, selected: boolean): HTMLElement {
+  // The open row's height beyond a line, measured after it is drawn.
+  let extra = 0;
+  const topOf = (i: number, open: number) =>
+    i * ROW_HEIGHT + (open >= 0 && i > open ? extra : 0);
+  /** The index of the row at the height `y` of the list. */
+  const indexAt = (y: number, open: number): number => {
+    if (open >= 0 && y >= (open + 1) * ROW_HEIGHT) {
+      y =
+        y < (open + 1) * ROW_HEIGHT + extra
+          ? (open + 1) * ROW_HEIGHT - 1
+          : y - extra;
+    }
+    return Math.floor(y / ROW_HEIGHT);
+  };
+  const context: RowContext = {
+    redraw: () => draw(),
+    choose: item => choose(item)
+  };
+
+  function row(item: VersionItem, i: number, open: number): HTMLElement {
+    const selected = i === open;
     const r = el('div', 'bv-version');
     r.setAttribute('role', 'option');
     r.setAttribute('aria-selected', String(selected));
     if (selected) {
       r.classList.add('bv-version-selected');
     }
-    r.style.setProperty('top', `${i * ROW_HEIGHT}px`);
-    r.style.setProperty('height', `${ROW_HEIGHT}px`);
-    const text = el('div', 'bv-version-text');
-    // A session row has no one author or time: its span on the first line, its counts on the second.
-    const cut = item.summary.lastIndexOf(' · ');
-    const isSession = item.kind === 'session' && cut > 0;
-    text.append(
-      el(
-        'div',
-        'bv-version-summary',
-        isSession ? item.summary.slice('session · '.length, cut) : item.summary
-      ),
-      el(
-        'div',
-        'bv-version-time',
-        isSession ? item.summary.slice(cut + 3) : formatTime(item.timeMs)
-      )
+    r.style.setProperty('top', `${topOf(i, open)}px`);
+    const line = pointLine(
+      item,
+      options.cellName,
+      options.result?.(item) ?? null,
+      options.decorate?.(item) ?? null
     );
-    if (isSession) {
-      r.title = item.summary;
-    }
-    r.append(renderIcon(item.kind, item.author, item.confidence, 22), text);
-    const chip = item.kind === 'session' ? null : authorChip(item);
-    if (chip) {
-      r.append(chip);
-    }
-    const extra = options.decorate?.(item);
-    if (extra) {
-      r.append(extra);
-    }
-    r.addEventListener('click', () => {
+    line.style.setProperty('min-height', `${ROW_HEIGHT}px`);
+    line.addEventListener('click', () => {
       list.focus({ preventScroll: true });
       choose(item);
     });
+    r.append(line);
+    const detail = selected ? options.detail?.(item, context) : null;
+    if (detail) {
+      r.classList.add('bv-version-open');
+      r.append(detail);
+    } else {
+      r.style.setProperty('height', `${ROW_HEIGHT}px`);
+    }
     return r;
   }
 
+  let measuring = false;
   function draw(): void {
-    now.disabled = session.view().mode === 'following';
-    for (const [m, b] of buttons) {
-      b.setAttribute('aria-pressed', String(m === mode));
-    }
     if (newestFirst.length === 0) {
       inner.replaceChildren(empty);
       inner.style.setProperty('height', 'auto');
@@ -196,30 +276,50 @@ export function createVersions(
     if (!sel) {
       scrolledTo = null;
     }
+    // The height first: a scroll offset is clamped to the height the list has now.
+    inner.style.setProperty(
+      'height',
+      `${newestFirst.length * ROW_HEIGHT + (at >= 0 ? extra : 0)}px`
+    );
     if (sel && at >= 0 && scrolledTo !== sel.firstTick) {
       scrolledTo = sel.firstTick;
-      const top = at * ROW_HEIGHT;
+      const top = topOf(at, at);
       if (top < list.scrollTop) {
         list.scrollTop = top;
       } else if (top + ROW_HEIGHT > list.scrollTop + height) {
         list.scrollTop = top + ROW_HEIGHT - height;
       }
     }
-    const first = Math.max(
-      0,
-      Math.floor(list.scrollTop / ROW_HEIGHT) - OVERSCAN
-    );
+    const first = Math.max(0, indexAt(list.scrollTop, at) - OVERSCAN);
     const last = Math.min(
       newestFirst.length,
-      Math.ceil((list.scrollTop + height) / ROW_HEIGHT) + OVERSCAN
+      indexAt(list.scrollTop + height, at) + 1 + OVERSCAN
     );
-    const selected = at;
-    inner.style.setProperty('height', `${newestFirst.length * ROW_HEIGHT}px`);
-    inner.replaceChildren(
-      ...newestFirst
-        .slice(first, last)
-        .map((item, k) => row(item, first + k, first + k === selected))
-    );
+    const rows = newestFirst
+      .slice(first, last)
+      .map((item, k) => row(item, first + k, at));
+    inner.replaceChildren(...rows);
+    // The open row sets its own height: measure it once and place the rows under it.
+    const open = rows.find(r => r.classList.contains('bv-version-open'));
+    const want = open ? Math.max(0, open.offsetHeight - ROW_HEIGHT) : 0;
+    if (!measuring && Math.abs(want - extra) > 1) {
+      extra = want;
+      measuring = true;
+      try {
+        draw();
+      } finally {
+        measuring = false;
+      }
+      // A newly opened row shows as much of its detail as fits, its line staying in view.
+      if (open && want > 0) {
+        const top = topOf(at, at);
+        const bottom = top + ROW_HEIGHT + want;
+        if (bottom > list.scrollTop + height) {
+          list.scrollTop = Math.min(top, bottom - height);
+          draw();
+        }
+      }
+    }
   }
 
   function rebuild(): void {
@@ -233,8 +333,10 @@ export function createVersions(
   function setMode(next: VersionMode): void {
     if (next !== mode) {
       mode = next;
+      // After the rebuild, the selected item is scrolled into view (draw), or the top if none.
       scrolledTo = null;
       list.scrollTop = 0;
+      extra = 0;
       rebuild();
     }
   }
@@ -253,7 +355,7 @@ export function createVersions(
     if (to === at) {
       return;
     }
-    const top = to * ROW_HEIGHT;
+    const top = topOf(to, at);
     const height = list.clientHeight || FALLBACK_HEIGHT;
     if (top < list.scrollTop) {
       list.scrollTop = top;
@@ -270,10 +372,6 @@ export function createVersions(
     }
   });
   list.addEventListener('scroll', draw);
-  now.addEventListener('click', () => {
-    session.focus.select(null);
-    session.backToNow();
-  });
   session.focus.subscribe(draw);
   session.subscribe(draw);
   rebuild();
@@ -292,6 +390,7 @@ export function createVersions(
       }
       draw();
     },
-    refresh: draw
+    refresh: draw,
+    setMode
   };
 }

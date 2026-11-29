@@ -20,8 +20,8 @@ module.exports = {
   use: {
     ...baseConfig.use,
     baseURL: `http://127.0.0.1:${process.env.BLAYM_PORT}`,
-    // the token header applies to the page, API and websocket requests
-    extraHTTPHeaders: { Authorization: `token ${process.env.BLAYM_TOKEN}` },
+    // no token header: the page signs in by cookie (open the Lab URL with ?token=), as a person's browser does;
+    // the test's own API client keeps the header (see end-to-end.spec.ts)
     trace: 'off',
     video: 'off',
     launchOptions: { executablePath: process.env.BLAYM_CHROMIUM }

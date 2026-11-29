@@ -45,6 +45,7 @@ class MemoryEventStore:
         self._ids: dict[str, tuple[str, int]] = {}  # event id -> (exploration, tick), global
         self._explorations: dict[str, ExplorationRecord] = {}
         self._branches: dict[str, list[BranchRecord]] = {}
+        self._names: dict[str, dict[str, str]] = {}
 
     def append(self, exploration_id, events: Sequence[Mapping[str, Any]], *, branches=(), active_branch_id=None):
         parsed = [parse_new_event(exploration_id, raw) for raw in events]
@@ -115,6 +116,12 @@ class MemoryEventStore:
         if exploration_id not in self._explorations or branch_id not in known:
             raise InvalidEvent(f"unknown branch {branch_id}")
         self._explorations[exploration_id] = _with_active(self._explorations[exploration_id], branch_id)
+
+    def rename_branch(self, exploration_id, branch_id, name):
+        self._names.setdefault(exploration_id, {})[branch_id] = name
+
+    def branch_names(self, exploration_id):
+        return dict(self._names.get(exploration_id, {}))
 
     def close(self) -> None:
         pass

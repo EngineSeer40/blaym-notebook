@@ -150,6 +150,11 @@ export class HistoryViews {
       const win = window.open(url, '_blank');
       if (win) {
         this.listen(() => win, panel);
+      } else {
+        Notification.warning(
+          'The browser blocked the history window. Allow pop-ups for this page and try again.',
+          { autoClose: 8000 }
+        );
       }
       return;
     }

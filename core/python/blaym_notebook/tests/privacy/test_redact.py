@@ -250,6 +250,12 @@ def test_redaction_is_idempotent(text):
     assert redact(once) == (once, 0), (text, once)
 
 
+def test_redaction_is_idempotent_when_a_marker_keyword_meets_a_quote():
+    once = redact('--PASSWD=0 ="0')[0]
+    assert once == '--PASSWD=[hidden: password] ="0'
+    assert redact(once) == (once, 0)
+
+
 # --- performance (property 7) -----------------------------------------------------------------
 
 MB = 1_000_000

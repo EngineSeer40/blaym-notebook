@@ -4,40 +4,26 @@
  * `(branch, tick)`; it is not a navigator position, so it never moves the view.
  */
 import type { RebuiltState } from 'blaym-notebook-types';
-import type { IView } from '../navigation';
 import type { Client } from './client';
 import type { ContextEntry } from './context';
-import type { DiffBase } from './focus';
-import { versions } from './modes';
-import type { VersionMode } from './modes';
 
-/** The tick to compare against, or undefined when there is nothing to compare (following now, none, no earlier version). */
+/**
+ * The tick of the entry just before `firstTick` in the viewed branch's entries:
+ * a change is compared with the state just before it. Undefined for the first
+ * entry (the base is then an empty notebook).
+ */
 export function baseTick(
-  base: DiffBase,
-  view: Pick<IView, 'mode' | 'tick' | 'lookingBackFromTip'>,
   entries: readonly ContextEntry[],
-  mode: VersionMode
+  firstTick: number
 ): number | undefined {
-  if (base === 'none' || view.mode !== 'lookingBack') {
-    return undefined;
-  }
-  if (typeof base === 'object') {
-    return base.tick;
-  }
-  if (base === 'now') {
-    return view.lookingBackFromTip;
-  }
-  if (view.tick === undefined) {
-    return undefined;
-  }
-  const items = versions(entries, { mode });
-  let at = -1;
-  items.forEach((item, i) => {
-    if (item.firstTick <= (view.tick as number)) {
-      at = i;
+  let before: number | undefined;
+  for (const e of entries) {
+    if (e.tick >= firstTick) {
+      break;
     }
-  });
-  return at > 0 ? items[at - 1].lastTick : undefined;
+    before = e.tick;
+  }
+  return before;
 }
 
 export interface BaseCache {

@@ -98,13 +98,6 @@ export const THEME_TOKENS: readonly ThemeToken[] = [
     vscode: '--vscode-font-size',
     light: '13px',
     dark: '13px'
-  },
-  {
-    token: '--bv-radius',
-    jp: '--jp-border-radius',
-    vscode: null,
-    light: '0.6rem',
-    dark: '0.6rem'
   }
 ];
 
@@ -151,6 +144,19 @@ export const TREE_TOKENS: readonly {
 }[] = [
   { token: '--bv-lane', light: '#9a9fa6', dark: '#626970' },
   { token: '--bv-highlight', light: '#4a86a8', dark: '#6aa9cc' }
+];
+
+/**
+ * The viewer's own shapes: the same in every host, so a host's square corners
+ * never reach the viewer. No host source. Spacing has none yet either.
+ */
+export const SHAPE_TOKENS: readonly {
+  token: string;
+  light: string;
+  dark: string;
+}[] = [
+  { token: '--bv-radius', light: '0.6rem', dark: '0.6rem' },
+  { token: '--bv-radius-sm', light: '4px', dark: '4px' }
 ];
 
 /** The `--jp-*` names a JupyterLab host sends in `blaym:theme`. */

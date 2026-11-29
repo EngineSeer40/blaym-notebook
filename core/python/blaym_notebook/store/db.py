@@ -10,11 +10,22 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-STORE_VERSION = 1
+STORE_VERSION = 2
 DB_NAME = "metadata.sqlite3"
 
 # The two uniqueness rules on events are named indexes, so a test helper can lift them
 # to plant a clash that the real write path never allows.
+# Version 2: renames are appended here, the latest row per branch wins. History is untouched.
+_BRANCH_NAMES = """
+CREATE TABLE branch_names (
+    seq              INTEGER PRIMARY KEY AUTOINCREMENT,
+    exploration_id   TEXT NOT NULL,
+    branch_id        TEXT NOT NULL,
+    name             TEXT NOT NULL,
+    renamed_at_ms    INTEGER NOT NULL
+)
+"""
+
 _SCHEMA_V1 = """
 CREATE TABLE explorations (
     exploration_id   TEXT PRIMARY KEY,
@@ -115,7 +126,18 @@ def _migrate(conn: sqlite3.Connection) -> None:
             for statement in _SCHEMA_V1.split(";\n"):
                 if statement.strip():
                     conn.execute(statement)
+            conn.execute(_BRANCH_NAMES)
             conn.execute("INSERT INTO schema_info(key, value) VALUES ('store_version', ?)", (str(STORE_VERSION),))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        return
+    if int(row[0]) == 1:  # a version 1 store gains the branch names table
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute(_BRANCH_NAMES)
+            conn.execute("UPDATE schema_info SET value=? WHERE key='store_version'", (str(STORE_VERSION),))
             conn.execute("COMMIT")
         except BaseException:
             conn.execute("ROLLBACK")

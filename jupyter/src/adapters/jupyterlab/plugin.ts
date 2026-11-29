@@ -264,8 +264,12 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       tracker,
       palette,
       themeManager,
+      // Notebook 7's shell has no main-area panels (no `presentationMode`): the history opens in a browser window there.
       placement: () =>
-        source?.composite.viewerPlacement === 'window' ? 'window' : 'panel',
+        source?.composite.viewerPlacement === 'window' ||
+        !('presentationMode' in app.shell)
+          ? 'window'
+          : 'panel',
       notebookId: p => notebookIds.get(p as unknown as PanelLike),
       recordHere: p => recordHere(p as unknown as PanelLike),
       switchBranch

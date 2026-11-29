@@ -59,25 +59,3 @@ export function renderConversation(
     target.append(message(m));
   }
 }
-
-/** The "prompt" section of the context panel: the turn linked to the selected change, or the placeholder. */
-export function promptSection(
-  chat: readonly ChatMessageState[] | undefined,
-  chatTurnId: string | null | undefined
-): HTMLElement {
-  const section = el('div', 'bv-prompt');
-  section.append(el('div', 'bv-label', 'prompt'));
-  if (!chatTurnId) {
-    section.append(el('p', 'bv-muted bv-chat-placeholder', CHAT_PLACEHOLDER));
-    return section;
-  }
-  const turn = chat?.find(m => m.messageId === chatTurnId);
-  if (turn) {
-    section.append(message(turn));
-  } else {
-    section.append(
-      el('p', 'bv-muted', `linked to chat turn ${chatTurnId} (not loaded)`)
-    );
-  }
-  return section;
-}

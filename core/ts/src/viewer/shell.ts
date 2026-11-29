@@ -1,15 +1,15 @@
 /**
- * The page layout: a header (notebook name and state pill) and three regions,
- * the side panel, the ghost book (with the conversation region under it) and the context panel. The card fills the
- * panel's height and the regions scroll inside it. Wide puts the three side by
- * side, narrow stacks them (see `viewer.css`).
+ * The page layout: a header (notebook name and connection note), a toolbar of
+ * three bordered sections (Branch, Search, View) and two regions, the side
+ * panel and the ghost book (with the conversation region under it). The card
+ * fills the panel's height and the regions scroll inside it. Wide puts the two
+ * side by side, narrow stacks them (see `viewer.css`).
  * Every part reads only its inputs and the theme tokens.
  */
 import { renderIcon } from './icons';
+import type { VersionMode } from './modes';
 
 export type ShellStatus = 'live' | 'ghost' | 'catchingUp' | 'disconnected';
-
-export type DiffChoice = 'now' | 'previous' | 'none';
 
 /** The side panel's views: the branch tree and the change rows, and the search hits while a query is active (no tab). */
 export type PanelView = 'tree' | 'changes' | 'search';
@@ -17,15 +17,11 @@ export type PanelView = 'tree' | 'changes' | 'search';
 export interface SwitchLine {
   busy?: boolean;
   problem?: { text: string; onDismiss(): void };
-  back?: { label: string; note: string; onClick(): void };
 }
 
 export interface Shell {
-  /** Shows the diff switch's choice; `enabled` is false while following now. */
-  setDiff(choice: DiffChoice, enabled: boolean): void;
-  onDiffChange(fn: (choice: DiffChoice) => void): void;
   setNotebook(path: string): void;
-  /** `newCount`: changes recorded since the user started looking back; shown after the ghost pill. */
+  /** `newCount`: changes recorded since the user started looking back. Live and plain looking back show nothing: the ghost header says the rest. */
   setStatus(status: ShellStatus, newCount?: number): void;
   /** The line shown when another tab or editor holds recording (`null` hides it); `onRecordHere` hears its button. */
   setRecorder(line: { text: string; tooltip: string } | null): void;
@@ -38,8 +34,16 @@ export interface Shell {
   /** The header search field: `onSearch` hears every edit; `setSearch('')` clears it. */
   onSearch(fn: (text: string) => void): void;
   setSearch(text: string): void;
+  /** The shared grouping choice of the toolbar. */
+  setGrouping(mode: VersionMode): void;
+  onGroupingChange(fn: (mode: VersionMode) => void): void;
+  /** The "diff in notebook" toggle: the ghost book draws the diff of the selected point. */
+  setDiffInNotebook(on: boolean): void;
+  onDiffInNotebookChange(fn: (on: boolean) => void): void;
   setCollapsed(collapsed: boolean): void;
   onCollapseChange(fn: (collapsed: boolean) => void): void;
+  /** The toolbar's slot for the branch control. */
+  readonly branches: HTMLElement;
   /** The side panel and the host of its changes view. */
   readonly panel: HTMLElement;
   readonly changes: HTMLElement;
@@ -50,12 +54,9 @@ export interface Shell {
   readonly ghost: HTMLElement;
   /** The conversation region under the ghost book: a collapsible `<details>` body. */
   readonly conversation: HTMLElement;
-  readonly context: HTMLElement;
 }
 
-const PILL_TEXT: Record<ShellStatus, string> = {
-  live: 'live',
-  ghost: 'ghost view · read-only',
+const STATUS_TEXT: Partial<Record<ShellStatus, string>> = {
   catchingUp: 'catching up…',
   disconnected: 'disconnected'
 };
@@ -68,12 +69,6 @@ function div(className: string, text?: string): HTMLElement {
   }
   return e;
 }
-
-const DIFF_CHOICES: readonly [DiffChoice, string][] = [
-  ['now', 'now'],
-  ['previous', 'previous'],
-  ['none', 'off']
-];
 
 const PANEL_TABS: readonly [PanelView, string][] = [
   ['tree', 'tree'],
@@ -113,7 +108,8 @@ export function createShell(root: HTMLElement): Shell {
   const name = div('bv-notebook-name');
   const nameText = document.createElement('span');
   name.append(notebookIcon(), nameText);
-  const pill = div('bv-pill');
+  const status = div('bv-status');
+  status.setAttribute('role', 'status');
   const recorder = div('bv-recorder');
   recorder.hidden = true;
   const recorderText = document.createElement('span');
@@ -126,25 +122,10 @@ export function createShell(root: HTMLElement): Shell {
   recorder.append(recorderText, recordHere);
   const switchLine = div('bv-switch');
   switchLine.hidden = true;
-  const diffSwitch = div('bv-diff-switch');
-  diffSwitch.setAttribute('role', 'group');
-  diffSwitch.setAttribute('aria-label', 'diff against');
-  diffSwitch.append(div('bv-diff-label', 'diff:'));
-  const buttons = new Map<DiffChoice, HTMLButtonElement>();
-  let changed: (choice: DiffChoice) => void = () => undefined;
-  for (const [choice, text] of DIFF_CHOICES) {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'bv-diff-choice';
-    b.textContent = text;
-    b.addEventListener('click', () => changed(choice));
-    buttons.set(choice, b);
-    diffSwitch.append(b);
-  }
   const find = document.createElement('input');
   find.type = 'search';
   find.className = 'bv-search';
-  find.placeholder = 'search history';
+  find.placeholder = 'history…';
   find.setAttribute('aria-label', 'search history');
   let searched: (text: string) => void = () => undefined;
   find.addEventListener('input', () => searched(find.value));
@@ -155,7 +136,44 @@ export function createShell(root: HTMLElement): Shell {
       searched('');
     }
   });
-  header.append(name, find, diffSwitch, recorder, pill);
+  header.append(name, status, recorder);
+  const toolbar = div('bv-toolbar');
+  const branches = div('bv-toolbar-branches');
+  const grouping = div('bv-segmented');
+  grouping.setAttribute('role', 'group');
+  grouping.setAttribute('aria-label', 'version list mode');
+  const sessionButton = document.createElement('button');
+  let groupingMode: VersionMode = 'grouped';
+  let groupingChanged: (mode: VersionMode) => void = () => undefined;
+  sessionButton.type = 'button';
+  sessionButton.className = 'bv-segment';
+  sessionButton.textContent = 'by session';
+  sessionButton.addEventListener('click', () =>
+    groupingChanged(groupingMode === 'sessions' ? 'grouped' : 'sessions')
+  );
+  grouping.append(sessionButton);
+  const diffToggle = div('bv-segmented');
+  diffToggle.setAttribute('role', 'group');
+  const diffButton = document.createElement('button');
+  let diffOn = false;
+  let diffChanged: (on: boolean) => void = () => undefined;
+  diffButton.type = 'button';
+  diffButton.className = 'bv-segment';
+  diffButton.textContent = 'diff in notebook';
+  diffButton.title = 'Draw the selected change in the notebook as well';
+  diffButton.addEventListener('click', () => diffChanged(!diffOn));
+  diffToggle.append(diffButton);
+  const section = (caption: string, ...parts: HTMLElement[]): HTMLElement => {
+    const box = div('bv-section');
+    box.append(div('bv-section-caption', caption), div('bv-section-body'));
+    (box.lastElementChild as HTMLElement).append(...parts);
+    return box;
+  };
+  toolbar.append(
+    section('Branch', branches),
+    section('Search', find),
+    section('View', grouping, diffToggle)
+  );
   const switchBar = div('bv-switch-bar');
   switchBar.append(switchLine);
 
@@ -199,37 +217,29 @@ export function createShell(root: HTMLElement): Shell {
   const conversation = div('bv-conversation-body');
   details.append(summary, conversation);
   main.append(ghost, details);
-  const context = div('bv-context');
-  body.append(panel, main, context);
+  // Stacked, one region scrolls the ghost book and the conversation together; wide, it vanishes from layout.
+  const scroll = div('bv-scroll');
+  scroll.append(main);
+  body.append(panel, scroll);
 
-  card.append(header, switchBar, body);
+  card.append(header, toolbar, switchBar, body);
   const wrap = div('bv-shell');
   wrap.append(card);
   root.append(wrap);
 
   const shell: Shell = {
-    setDiff(choice, enabled) {
-      for (const [c, b] of buttons) {
-        b.setAttribute('aria-pressed', String(c === choice));
-        b.disabled = !enabled;
-      }
-      diffSwitch.classList.toggle('bv-diff-disabled', !enabled);
-      diffSwitch.title = enabled
-        ? 'Mark what differs from this version'
-        : 'Following now: there is nothing to compare. Look back at an earlier version to see changes.';
-    },
-    onDiffChange(fn) {
-      changed = fn;
-    },
     setNotebook(path) {
       nameText.textContent = path;
     },
-    setStatus(status, newCount = 0) {
-      pill.textContent =
-        status === 'ghost' && newCount > 0
-          ? `${PILL_TEXT[status]} · ${newCount} new`
-          : PILL_TEXT[status];
-      pill.setAttribute('data-status', status);
+    setStatus(next, newCount = 0) {
+      const text =
+        STATUS_TEXT[next] ??
+        (next === 'ghost' && newCount > 0
+          ? `${newCount} new since you looked back`
+          : '');
+      status.textContent = text;
+      status.hidden = text === '';
+      status.setAttribute('data-status', next);
     },
     setRecorder(line) {
       recorder.hidden = line === null;
@@ -241,7 +251,7 @@ export function createShell(root: HTMLElement): Shell {
     },
     setSwitch(line) {
       switchLine.replaceChildren();
-      switchLine.hidden = !line || (!line.busy && !line.problem && !line.back);
+      switchLine.hidden = !line || (!line.busy && !line.problem);
       switchBar.hidden = switchLine.hidden;
       if (!line) {
         return;
@@ -264,13 +274,13 @@ export function createShell(root: HTMLElement): Shell {
       }
       if (line.problem) {
         switchLine.setAttribute('role', 'status');
-        add(line.problem.text);
+        const warn = div('bv-warn-line');
+        const glyph = div('bv-warn-glyph', '⚠');
+        glyph.setAttribute('aria-hidden', 'true');
+        warn.append(glyph, div('', line.problem.text));
+        switchLine.append(warn);
         act('dismiss', line.problem.onDismiss, 'Hide this message');
         return;
-      }
-      if (line.back) {
-        add(line.back.note);
-        act(line.back.label, line.back.onClick, 'Switch the notebook back');
       }
     },
     setView(view) {
@@ -291,6 +301,20 @@ export function createShell(root: HTMLElement): Shell {
     onViewChange(fn) {
       viewChanged = fn;
     },
+    setGrouping(mode) {
+      groupingMode = mode;
+      sessionButton.setAttribute('aria-pressed', String(mode === 'sessions'));
+    },
+    onGroupingChange(fn) {
+      groupingChanged = fn;
+    },
+    setDiffInNotebook(on) {
+      diffOn = on;
+      diffButton.setAttribute('aria-pressed', String(on));
+    },
+    onDiffInNotebookChange(fn) {
+      diffChanged = fn;
+    },
     setCollapsed(collapsed) {
       panel.classList.toggle('bv-versions-collapsed', collapsed);
       collapse.textContent = collapsed ? '\u00bb' : '\u00ab';
@@ -302,16 +326,18 @@ export function createShell(root: HTMLElement): Shell {
     onCollapseChange(fn) {
       collapseChanged = fn;
     },
+    branches,
     panel,
     changes,
     tree,
     search,
     ghost,
-    conversation,
-    context
+    conversation
   };
   shell.setView('changes');
   shell.setCollapsed(false);
+  shell.setGrouping('grouped');
+  shell.setDiffInNotebook(false);
   shell.setStatus('live');
   return shell;
 }

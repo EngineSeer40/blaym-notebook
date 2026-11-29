@@ -23,6 +23,7 @@ from blaym_notebook_types import (
     OutlineRequest,
     PrepareOutputsRequest,
     PrepareOutputsResponse,
+    RenameBranchRequest,
     ResolveCellRevisionRequest,
     SearchRequest,
     SetActiveBranchRequest,
@@ -298,6 +299,10 @@ def _create_branch(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse
     return _json(200, rec.service.create_branch(cred, codec.parse(CreateBranchRequest, req.body)))
 
 
+def _rename_branch(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    return _json(200, rec.service.rename_branch(cred, codec.parse(RenameBranchRequest, req.body)))
+
+
 def _set_active_branch(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
     return _json(200, rec.service.set_active_branch(cred, codec.parse(SetActiveBranchRequest, req.body)))
 
@@ -355,6 +360,7 @@ _HANDLERS: dict[str, Callable[..., ApiResponse]] = {
     "info": _info, "state": _state, "outline": _outline, "events_since": _events_since,
     "timeline": _timeline, "events_between": _events_between,
     "search": _search, "create_branch": _create_branch, "set_active_branch": _set_active_branch,
+    "rename_branch": _rename_branch,
     "get_blob": _get_blob, "stream": _stream,
     "viewer_asset": _viewer_asset,
 }

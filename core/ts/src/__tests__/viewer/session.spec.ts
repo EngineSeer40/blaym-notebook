@@ -165,7 +165,13 @@ describe('viewer session', () => {
     f.stateCalls[1].resolve(okAt(3));
     await flush();
 
+    let notified = 0;
+    session.subscribe(() => {
+      notified += 1;
+    });
     session.continueFromHere();
+    expect(session.switching()).toBe(true);
+    expect(notified).toBeGreaterThan(0);
     await flush();
     expect(created).toHaveLength(1);
     expect(hostCalls).toEqual(['b2']);
@@ -194,8 +200,10 @@ describe('viewer session', () => {
     second.stop();
 
     answer = { status: 'failed', reason: 'still on main' };
+    const beforeFail = notified;
     session.switchTo('b1');
     await flush();
+    expect(notified).toBeGreaterThan(beforeFail);
     expect(hostCalls).toEqual(['b2', 'b1']);
     expect(session.problem()).toBe('still on main');
     expect(session.activeBranchId()).toBe('b2');

@@ -163,8 +163,14 @@ def _is_placeholder(v: str) -> bool:
 _IDENT_CHAIN = re.compile(r"[A-Za-z_][A-Za-z_.]*")
 
 
+def _in_marker(m: re.Match[str]) -> bool:
+    """True when the match starts inside a hidden marker (`[hidden: password]` holds a keyword)."""
+    head = m.string[max(0, m.start() - 40) : m.start()]
+    return head.rfind("[hidden: ") > head.rfind("]")
+
+
 def _hide_quoted(m: re.Match[str]) -> str:
-    if _suffix_denied(m["suf"]) or _is_placeholder(m["v"]):
+    if _in_marker(m) or _suffix_denied(m["suf"]) or _is_placeholder(m["v"]):
         return m[0]
     if m["sep"] == ":" and not m["kq"]:
         return m[0]  # `...password:')`: the quote closes a string, it does not open a value
@@ -172,7 +178,7 @@ def _hide_quoted(m: re.Match[str]) -> str:
 
 
 def _hide_line(m: re.Match[str]) -> str:
-    if _suffix_denied(m["suf"]):
+    if _in_marker(m) or _suffix_denied(m["suf"]):
         return m[0]
     value = m["v"]
     cut = value.find(" #")  # a trailing comment
@@ -189,7 +195,7 @@ def _hide_line(m: re.Match[str]) -> str:
 
 
 def _hide_flag(m: re.Match[str]) -> str:
-    if _suffix_denied(m["suf"]) or _is_placeholder(m["v"]):
+    if _in_marker(m) or _suffix_denied(m["suf"]) or _is_placeholder(m["v"]):
         return m[0]
     return m["pre"] + _marker(_kind_of(m["kw"]))
 

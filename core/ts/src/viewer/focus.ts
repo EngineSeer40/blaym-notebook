@@ -1,6 +1,6 @@
 /**
  * The one shared focus state: where the viewer is, what is hovered and
- * selected, which cell is focused and what a diff is shown against. The state
+ * selected and which cell is focused. The state
  * is replaced as a whole on every change; parts read it through `subscribe`
  * and change it only through the commands.
  */
@@ -12,14 +12,11 @@ export interface IFocusItem {
   kind: string;
 }
 
-export type DiffBase = 'none' | 'now' | 'previous' | { tick: number };
-
 export interface IFocusState {
   position: { branchId: string; tick?: number };
   hovered: IFocusItem | null;
   selected: IFocusItem | null;
   focusedCell: string | null;
-  diffBase: DiffBase;
 }
 
 export interface IFocusStore {
@@ -31,7 +28,6 @@ export interface IFocusStore {
   select(item: IFocusItem | null): void;
   hover(item: IFocusItem | null): void;
   focusCell(cellId: string | null): void;
-  showDiff(base: DiffBase): void;
 }
 
 /** The session's way to set `position`: not a command, so no part can use it by mistake. */
@@ -48,8 +44,7 @@ export function createFocus(
     position: { branchId },
     hovered: null,
     selected: null,
-    focusedCell: null,
-    diffBase: 'none'
+    focusedCell: null
   };
   const subscribers = new Set<(state: IFocusState) => void>();
 
@@ -71,8 +66,7 @@ export function createFocus(
     goto: onGoto,
     select: selected => replace({ ...state, selected }),
     hover: hovered => replace({ ...state, hovered }),
-    focusCell: focusedCell => replace({ ...state, focusedCell }),
-    showDiff: diffBase => replace({ ...state, diffBase })
+    focusCell: focusedCell => replace({ ...state, focusedCell })
   };
 
   return {

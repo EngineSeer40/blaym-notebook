@@ -8,13 +8,20 @@
  */
 import type {
   NotebookCell,
+  OutputItem,
   RebuiltState,
   RunOutputs
 } from 'blaym-notebook-types';
+import { placeholderKind } from './frames';
 
 /** Above this many lines (either side), a changed cell is marked changed as a whole. */
 export const MAX_DIFF_LINES = 2000;
 const MAX_CELLS = 2000;
+
+export interface LineOp {
+  op: 'keep' | 'del' | 'add';
+  text: string;
+}
 
 export interface CellMark {
   /** In the shown notebook, not in the base. */
@@ -29,6 +36,10 @@ export interface CellMark {
   wholeCell: boolean;
   /** The items of the shown outputs differ from the base's. */
   outputsChanged: boolean;
+  /** The code line by line (kept, removed, added); absent when `wholeCell` or the code is the same. */
+  lines?: LineOp[];
+  /** The base's outputs, when they changed and the base had some. */
+  baseOutputs?: RunOutputs;
 }
 
 export interface DeletedCell {
@@ -103,6 +114,47 @@ export function keptInB(
   return kept;
 }
 
+/** The two texts' lines as kept, removed and added ops, in order; undefined when too large to compare. */
+export function lineOps(
+  a: readonly string[],
+  b: readonly string[]
+): LineOp[] | undefined {
+  if (a.length > MAX_DIFF_LINES || b.length > MAX_DIFF_LINES) {
+    return undefined;
+  }
+  const keptB = keptInB(a, b);
+  if (!keptB) {
+    return undefined;
+  }
+  // The kept lines of `a` are the same subsequence, in the same order as those of `b`.
+  // Between two kept lines, removed lines come before added ones.
+  const ops: LineOp[] = [];
+  let i = 0;
+  let added: LineOp[] = [];
+  const flush = (until: number) => {
+    while (i < until) {
+      ops.push({ op: 'del', text: a[i++] });
+    }
+    ops.push(...added);
+    added = [];
+  };
+  for (let j = 0; j < b.length; j++) {
+    if (keptB[j]) {
+      let at = i;
+      while (a[at] !== b[j]) {
+        at++;
+      }
+      flush(at);
+      ops.push({ op: 'keep', text: b[j] });
+      i++;
+    } else {
+      added.push({ op: 'add', text: b[j] });
+    }
+  }
+  flush(a.length);
+  return ops;
+}
+
 function blank(): CellMark {
   return {
     added: false,
@@ -155,22 +207,26 @@ export function diff(base: RebuiltState, shown: RebuiltState): DiffResult {
       m.codeChanged = true;
       const a = was.code.split('\n');
       const b = cell.code.split('\n');
-      const keep =
-        a.length > MAX_DIFF_LINES || b.length > MAX_DIFF_LINES
-          ? undefined
-          : keptInB(a, b);
-      if (keep) {
-        keep.forEach((k, i) => {
-          if (!k) {
-            m.changedLines.push(i);
+      const ops = lineOps(a, b);
+      if (ops) {
+        m.lines = ops;
+        let at = 0;
+        for (const o of ops) {
+          if (o.op === 'add') {
+            m.changedLines.push(at);
           }
-        });
+          if (o.op !== 'del') {
+            at++;
+          }
+        }
       } else {
         m.wholeCell = true;
       }
     }
     if (outputKey(was) !== outputKey(cell)) {
-      mark(cell.cellId).outputsChanged = true;
+      const m = mark(cell.cellId);
+      m.outputsChanged = true;
+      m.baseOutputs = latestOutputs(was);
     }
   }
 
@@ -178,4 +234,78 @@ export function diff(base: RebuiltState, shown: RebuiltState): DiffResult {
     .map((cell, index) => ({ cell, index }))
     .filter(d => !inShown.has(d.cell.cellId));
   return { cells, deleted };
+}
+
+export interface RowDiff {
+  /** The point's cell, line by line: kept, removed and added; empty when the code did not change. */
+  code: LineOp[];
+  /** Counts of the added and removed code lines. */
+  added: number;
+  removed: number;
+  /** The outputs before and after (the latest run's that has any). */
+  oldOutputs?: RunOutputs;
+  newOutputs?: RunOutputs;
+  outputsChanged: boolean;
+  /** The text of the outputs that are not images, line by line, when they changed. */
+  outputLines: LineOp[];
+}
+
+function codeLines(code: string): string[] {
+  return code === '' ? [] : code.split('\n');
+}
+
+/** An output drawn as a picture (an image or a chart), not as text. */
+export const isPicture = (i: OutputItem): boolean =>
+  placeholderKind(i) === 'chart';
+
+function outputText(o: RunOutputs | undefined): string[] {
+  const out: string[] = [];
+  for (const i of o?.items ?? []) {
+    if (!isPicture(i)) {
+      out.push(
+        ...(i.preview || i.searchText || '').replace(/\n$/, '').split('\n')
+      );
+    }
+  }
+  return out.length === 1 && out[0] === '' ? [] : out;
+}
+
+/**
+ * What one point of a cell changed: its code and its outputs, from the state
+ * before the point to the state at its last tick. A cell only in `shown` is all
+ * added, one only in `base` all removed. The same `lineOps` as the ghost diff.
+ */
+export function rowDiff(
+  base: RebuiltState | undefined,
+  shown: RebuiltState,
+  cellId: string
+): RowDiff {
+  const was = base?.notebook.cells.find(c => c.cellId === cellId);
+  const now = shown.notebook.cells.find(c => c.cellId === cellId);
+  const a = codeLines(was?.code ?? '');
+  const b = codeLines(now?.code ?? '');
+  let code: LineOp[] = [];
+  if (was?.code !== now?.code) {
+    code = lineOps(a, b) ?? [
+      ...a.map(text => ({ op: 'del' as const, text })),
+      ...b.map(text => ({ op: 'add' as const, text }))
+    ];
+  }
+  const oldOutputs = was ? latestOutputs(was) : undefined;
+  const newOutputs = now ? latestOutputs(now) : undefined;
+  const key = (o?: RunOutputs) =>
+    o?.items.map(i => i.contentHash).join(',') ?? '';
+  const outputsChanged = key(oldOutputs) !== key(newOutputs);
+  const outputLines = outputsChanged
+    ? (lineOps(outputText(oldOutputs), outputText(newOutputs)) ?? [])
+    : [];
+  return {
+    code,
+    added: code.filter(o => o.op === 'add').length,
+    removed: code.filter(o => o.op === 'del').length,
+    oldOutputs,
+    newOutputs,
+    outputsChanged,
+    outputLines
+  };
 }

@@ -7,11 +7,11 @@
         "jupyterlab",
         "jupyterlab-extension"
     ],
-    "homepage": "",
+    "homepage": "https://github.com/EngineSeer40/blaym-notebook",
     "bugs": {
-        "url": "/issues"
+        "url": "https://github.com/EngineSeer40/blaym-notebook/issues"
     },
-    "license": "MIT",
+    "license": "Apache-2.0",
     "author": {
         "name": "Gary Pate",
         "email": "engineseer40@gmail.com"
@@ -26,7 +26,7 @@
     "style": "style/index.css",
     "repository": {
         "type": "git",
-        "url": ".git"
+        "url": "https://github.com/EngineSeer40/blaym-notebook.git"
     },
     "scripts": {
         "build": "jlpm build:lib && jlpm build:labextension:dev",

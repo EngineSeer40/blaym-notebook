@@ -50,7 +50,9 @@ function writeNb(rel: string, sources: string[]): void {
 }
 
 async function openNb(page: Any, baseURL: string, rel: string): Promise<void> {
-  await page.goto(`${baseURL}/lab/tree/${rel}`);
+  await page.goto(
+    `${baseURL}/lab/tree/${rel}?token=${process.env.BLAYM_TOKEN}`
+  );
   await page.waitForFunction(
     (r: string) =>
       (window as Any).jupyterapp?.shell?.currentWidget?.context?.path === r &&
@@ -94,9 +96,24 @@ test('end-to-end session', async ({
   page: galata,
   context,
   baseURL,
-  request
+  playwright
 }) => {
   test.setTimeout(560000);
+  // API reads keep the token header; the pages sign in by cookie (see openNb)
+  const request = await playwright.request.newContext({
+    baseURL: baseURL!,
+    extraHTTPHeaders: { Authorization: `token ${process.env.BLAYM_TOKEN}` }
+  });
+  // console errors about inline styles or the content security policy, with their page
+  const cspErrors: string[] = [];
+  const watchCsp = (p: Any) =>
+    p.on('console', (m: Any) => {
+      if (/inline style|Content Security Policy/i.test(m.text())) {
+        cspErrors.push(`${p.url().slice(0, 80)} :: ${m.text().slice(0, 300)}`);
+      }
+    });
+  context.on('page', watchCsp);
+  watchCsp(galata.page);
   let page = galata.page;
   page.on('dialog', d => void d.accept());
   writeNb(NB, ['a = 1', 'b = 2', 'c = 3']);
@@ -192,16 +209,16 @@ test('end-to-end session', async ({
   await page
     .locator('.blaym-history-frame')
     .screenshot({ path: path.join(shots, 'jupyterlab-panel-light.png') });
-  // look back: the second version shows the ghost book and the pill, then back to now
-  const pill = frame.locator('.bv-pill');
-  await expect(pill).toHaveText('live', { timeout: 15000 });
+  // look back: the second version shows the ghost book and its looking-back header, then back to now
+  const pill = frame.locator('.bv-book-head .bv-label');
+  await expect(pill).toHaveText('notebook now', { timeout: 15000 });
   await frame.locator('.bv-version:visible').nth(1).click();
   await expect(
     frame.locator('.bv-gcell:not(.bv-gcell-text)').first()
   ).toBeVisible({ timeout: 20000 });
-  await expect(pill).toHaveText(/ghost view/, { timeout: 15000 });
+  await expect(pill).toHaveText(/looking back/, { timeout: 15000 });
   await frame.getByRole('button', { name: 'back to now' }).click();
-  await expect(pill).toHaveText('live', { timeout: 15000 });
+  await expect(pill).toHaveText('notebook now', { timeout: 15000 });
   // back to the notebook
   await page.evaluate(() =>
     (window as Any).jupyterapp.shell.activateById(
@@ -638,7 +655,7 @@ test('end-to-end session', async ({
       await expect(
         view.locator('.bv-book-head .bv-label'),
         `[${name}] ghost shows tick ${tick}`
-      ).toContainText(`tick ${tick}`, { timeout: 20000 });
+      ).toHaveAttribute('data-tick', String(tick), { timeout: 20000 });
       await expect(view.locator('.bv-loading-tag')).toHaveCount(0, {
         timeout: 20000
       });
@@ -706,7 +723,7 @@ test('end-to-end session', async ({
   );
 
   // the tree tab: click an earlier checkpoint's marker, then return to now with End and Escape
-  const treePill = view.locator('.bv-pill');
+  const treePill = view.locator('.bv-book-head .bv-label');
   await view.locator('.bv-tab', { hasText: 'tree' }).click();
   const cpTicks = new Set(checkpoints.slice(0, -1).map(c => String(c.tick)));
   const marker = view.locator(
@@ -733,17 +750,18 @@ test('end-to-end session', async ({
     )
     .first()
     .click();
-  await expect(treePill).toContainText('ghost view', { timeout: 10000 });
-  await expect(view.locator('.bv-book-head .bv-label')).toContainText(
-    `tick ${target}`,
+  await expect(treePill).toContainText('looking back', { timeout: 10000 });
+  await expect(view.locator('.bv-book-head .bv-label')).toHaveAttribute(
+    'data-tick',
+    String(target),
     { timeout: 20000 }
   );
   const picked = checkpoints.find(c => String(c.tick) === target)!;
   await settle(picked.name, picked.cells);
-  await view.locator('.bv-tree-root').focus();
+  await view.locator('.bv-book-head .bv-label').click();
   await view.keyboard.press('End');
   await view.keyboard.press('Escape');
-  await expect(treePill).toHaveText('live', { timeout: 10000 });
+  await expect(treePill).toHaveText('notebook now', { timeout: 10000 });
   await settle('tree end vs file', onDisk);
   await view.locator('.bv-tab', { hasText: 'changes' }).click();
 
@@ -776,9 +794,12 @@ test('end-to-end session', async ({
     timeout: 20000
   });
   await hit.click();
-  await expect(view.locator('.bv-pill')).toContainText('ghost view', {
-    timeout: 10000
-  });
+  await expect(view.locator('.bv-book-head .bv-label')).toContainText(
+    'looking back',
+    {
+      timeout: 10000
+    }
+  );
   await expect(view.locator('.bv-loading-tag')).toHaveCount(0, {
     timeout: 20000
   });
@@ -827,7 +848,7 @@ test('end-to-end session', async ({
       .click();
     await view.waitForTimeout(400);
   }
-  await view.locator('.bv-tree-root').focus();
+  await view.locator('.bv-book-head .bv-label').click();
   await view.keyboard.press('Home');
   await view.keyboard.press('ArrowDown');
   await view.locator('.bv-tab', { hasText: 'changes' }).click();
@@ -836,7 +857,9 @@ test('end-to-end session', async ({
     await rows.nth(k).click();
     await view.waitForTimeout(400);
   }
-  await expect(view.locator('.bv-pill')).toContainText('ghost view');
+  await expect(view.locator('.bv-book-head .bv-label')).toContainText(
+    'looking back'
+  );
   await page.waitForTimeout(1500);
   expect(JSON.stringify(await readModel(page)), 'model unchanged').toBe(
     modelBefore
@@ -851,10 +874,11 @@ test('end-to-end session', async ({
   await ranOutputs(0);
   await checkpoint('edited while looking back');
   const nowModel = checkpoints[checkpoints.length - 1].cells;
-  await view
-    .locator('.bv-versions-top .bv-button', { hasText: 'back to now' })
-    .click();
-  await expect(view.locator('.bv-pill')).toHaveText('live', { timeout: 10000 });
+  await view.locator('.bv-back-to-now').click();
+  await expect(view.locator('.bv-book-head .bv-label')).toHaveText(
+    'notebook now',
+    { timeout: 10000 }
+  );
   const first = compare(
     'back to now, first frame',
     nowModel,
@@ -969,11 +993,9 @@ test('end-to-end session', async ({
   const stepTo = async (target: number) => {
     const label = async (): Promise<number> =>
       Number(
-        /tick (\d+)/.exec(
-          await hf.locator('.bv-book-head .bv-label').innerText()
-        )?.[1]
+        await hf.locator('.bv-book-head .bv-label').getAttribute('data-tick')
       );
-    await hf.locator('.bv-tree-root').focus();
+    await hf.locator('.bv-book-head .bv-label').click();
     await page.keyboard.press('Home');
     await page.waitForTimeout(400);
     let prev = await label();
@@ -992,32 +1014,17 @@ test('end-to-end session', async ({
     }
     expect(prev, 'stepped to the checkpoint tick').toBe(target);
   };
-  // select a branch by the name label of one of its rows (found by scrolling the tree)
+  // select a branch from the toolbar's branch dropdown (rows: root first, then by branch point)
   const selectBranch = async (bid: string) => {
-    const lane = hf.locator(`line.bv-tree-lane[data-branch="${bid}"]`);
-    await hf.getByRole('button', { name: 'fit' }).click();
-    for (let z = 0; z < 4; z++) {
-      for (let f = 0; f <= 10; f++) {
-        await hf.locator('.bv-tree-scroll').evaluate((el, x) => {
-          el.scrollTop = ((el.scrollHeight - el.clientHeight) * x) / 10;
-        }, f);
-        await page.waitForTimeout(250);
-        const box = (await lane.count())
-          ? await lane.first().boundingBox()
-          : null;
-        if (box && box.height > 12) {
-          // a click on the lane line selects its branch
-          await page.mouse.click(box.x, box.y + box.height / 2);
-          await expect(hf.locator('.bv-tree-branch').first()).not.toHaveText(
-            ''
-          );
-          return;
-        }
-      }
-      await hf.getByRole('button', { name: 'Zoom in' }).click();
-      await page.waitForTimeout(400);
-    }
-    throw new Error(`no tree lane for branch ${bid}`);
+    const bs: Any[] = (await outline()).branches;
+    const key = (b: Any) => (b.parentBranchId ? (b.parentTick ?? 0) : -1);
+    const idx = [...bs]
+      .sort((x, y) => key(x) - key(y))
+      .findIndex(b => b.branchId === bid);
+    expect(idx, `branch ${bid} in the outline`).toBeGreaterThanOrEqual(0);
+    await hf.locator('.bv-branch-button').click();
+    await hf.locator('.bv-branch-row').nth(idx).click();
+    await expect(hf.locator('.bv-branch-switch')).toBeVisible();
   };
   // The panel's outputs fetch their content when they scroll into view, and a panel behind
   // the notebook tab is never in view: bring it forward before reading the ghost book.
@@ -1031,16 +1038,29 @@ test('end-to-end session', async ({
     await showNb();
     await expect.poll(kernelStatus, { timeout: 60000 }).toBe('idle');
   };
-  const backBranch = hf.locator('.bv-switch-btn');
-  const continueHere = async () => {
-    await expect(hf.locator('.bv-pill')).toContainText('ghost view', {
-      timeout: 10000
-    });
+  const continueHere = async (name?: string) => {
+    await expect(hf.locator('.bv-book-head .bv-label')).toContainText(
+      'looking back',
+      {
+        timeout: 10000
+      }
+    );
     await expect(hf.locator('.bv-loading-tag')).toHaveCount(0, {
       timeout: 20000
     });
-    await hf.getByRole('button', { name: 'continue from here' }).click();
-    await expect(hf.locator('.bv-pill')).toHaveText('live', { timeout: 60000 });
+    await hf.getByRole('button', { name: 'branch from here' }).click();
+    const nameField = hf.locator('.bv-continue-name');
+    await expect(nameField).toBeVisible();
+    if (name !== undefined) {
+      await nameField.fill(name);
+    }
+    await nameField.press('Enter');
+    await expect(hf.locator('.bv-book-head .bv-label')).toHaveText(
+      'notebook now',
+      {
+        timeout: 60000
+      }
+    );
   };
 
   // main's tip, as it is now (the file saved first)
@@ -1084,7 +1104,9 @@ test('end-to-end session', async ({
   await page.waitForTimeout(2500);
   const branchOne = await readModel(page);
   await openHistory();
-  await expect(hf.locator('.bv-pill')).toHaveText('live');
+  await expect(hf.locator('.bv-book-head .bv-label')).toHaveText(
+    'notebook now'
+  );
   await ghostNow('2 ghost at now on the branch', branchOne);
   const oneState = await stateOn(b1);
   expect(
@@ -1093,8 +1115,9 @@ test('end-to-end session', async ({
   ).toEqual(branchOne.map(c => c.code));
 
   // 3. back to main: the first ghost book shown is main's tip
-  await hf.getByRole('button', { name: 'back to main' }).click();
-  await expect(backBranch).toContainText(/back to branch from/, {
+  await selectBranch(rootId);
+  await hf.locator('.bv-branch-switch').click();
+  await expect(hf.locator('.bv-branch-switch')).toBeHidden({
     timeout: 60000
   });
   await kernelIdle();
@@ -1116,8 +1139,12 @@ test('end-to-end session', async ({
   // 4. branch again from the same checkpoint: not from branch one's edits
   await openHistory();
   await stepTo(from.tick);
-  await continueHere();
+  await continueHere('second try');
   await kernelIdle();
+  await openHistory();
+  await hf.locator('.bv-branch-button').click();
+  await expect(hf.locator('.bv-branch-menu')).toContainText('second try');
+  await hf.locator('.bv-branch-button').click();
   await modelIs('4 second branch from the same point', from.cells);
   const b2: string = (await outline()).branches.find(
     (b: Any) => b.branchId !== rootId && b.branchId !== b1
@@ -1144,8 +1171,8 @@ test('end-to-end session', async ({
     await page.waitForTimeout(500);
   }
   await selectBranch(rootId);
-  await hf.locator('.bv-tree-switch').click();
-  await expect(backBranch).toContainText(/back to branch from/, {
+  await hf.locator('.bv-branch-switch').click();
+  await expect(hf.locator('.bv-branch-switch')).toBeHidden({
     timeout: 60000
   });
   await kernelIdle();
@@ -1174,7 +1201,7 @@ test('end-to-end session', async ({
   const ticksBefore = await ownTickCount();
   await openHistory();
   await selectBranch(b2);
-  await hf.locator('.bv-tree-switch').click();
+  await hf.locator('.bv-branch-switch').click();
   await expect(page.locator('.jp-Dialog')).toContainText('Save and switch', {
     timeout: 20000
   });
@@ -1199,6 +1226,151 @@ test('end-to-end session', async ({
     'cancel: the unsaved edit is recorded on main, where the notebook is'
   ).toContain('unsaved edit');
   await expect(page.locator('.jp-Dialog')).toHaveCount(0);
+
+  // 6b. rename a branch from the dropdown
+  await openHistory();
+  {
+    const bs: Any[] = (await outline()).branches;
+    const key = (b: Any) => (b.parentBranchId ? (b.parentTick ?? 0) : -1);
+    const idx = [...bs]
+      .sort((x, y) => key(x) - key(y))
+      .findIndex(b => b.branchId === b2);
+    await hf.locator('.bv-branch-button').click();
+    await hf
+      .locator('.bv-branch-row')
+      .nth(idx)
+      .locator('.bv-branch-rename')
+      .click();
+    const input = hf.locator('.bv-branch-input');
+    await input.fill('renamed try');
+    await input.press('Enter');
+    await expect(hf.locator('.bv-branch-menu')).toContainText('renamed try', {
+      timeout: 10000
+    });
+    await expect(hf.locator('.bv-branch-menu')).not.toContainText('second try');
+    await hf.locator('.bv-branch-button').click();
+    await hf.getByRole('button', { name: 'fit' }).click();
+    // The tree draws a branch's name only on its branch-point row (and the sticky strip), and
+    // declutter may fold that row into "+N" at a given zoom. So the dropdown is the check of the
+    // new name; the tree must at least never show the old name (a stale label).
+    await hf.getByRole('button', { name: 'fit' }).click();
+    await page.waitForTimeout(500);
+    const texts = await hf.locator('.bv-tree-svg text').allTextContents();
+    console.log('S8 6b tree texts after rename: ' + JSON.stringify(texts));
+    expect(
+      texts.some(t => t.includes('second try')),
+      'the tree shows no stale branch name; svg texts: ' + JSON.stringify(texts)
+    ).toBe(false);
+    await hf.getByRole('button', { name: 'fit' }).click();
+  }
+
+  // 6c. the changes tab: a code change shows a diff line and a "+" gutter; the tree tab shows none
+  await hf.locator('.bv-tab', { hasText: 'changes' }).click();
+  // the ghost book itself draws diff lines on any tab (against now), so only the changes list's own lines are checked
+  const diffLines = hf.locator(
+    '.bv-rd-line.bv-line-add:visible, .bv-rd-line.bv-line-del:visible'
+  );
+  {
+    const vrows = hf.locator('[aria-label="versions"] .bv-version');
+    await expect(vrows.first()).toBeVisible({ timeout: 20000 });
+    let found = false;
+    const n = Math.min(15, await vrows.count());
+    for (let k = 0; k < n && !found; k++) {
+      await vrows.nth(k).click();
+      await page.waitForTimeout(500);
+      found = (await hf.locator('.bv-rd-line.bv-line-add').count()) > 0;
+    }
+    expect(found, 'a changes row shows an added diff line').toBe(true);
+    const gutter = await hf
+      .locator('.bv-rd-line.bv-line-add')
+      .first()
+      .evaluate(e => getComputedStyle(e, '::before').content);
+    expect(gutter, 'the add line has a + gutter').toContain('+');
+  }
+  await hf.locator('.bv-tab', { hasText: 'tree' }).click();
+  await expect(diffLines).toHaveCount(0);
+
+  // 6d. the Legend hides a kind
+  // the chart cells are on main: look at main (selecting only views it, the notebook is not switched)
+  await hf.locator('.bv-branch-button').click();
+  await hf.locator('.bv-branch-row').nth(0).click();
+  await expect(hf.locator('.bv-branch-button')).toBeVisible();
+  await page.waitForTimeout(500);
+  await hf.getByRole('button', { name: 'Show the marker kinds' }).click();
+  await hf.getByRole('button', { name: 'fit' }).click();
+  // S8c points fold a run's outputs into one item drawn by its most notable kind: a chart or a table
+  const chartBadges = hf.locator(
+    '.bv-tree-svg svg[aria-label="chart"], .bv-tree-svg svg[aria-label="table"]'
+  );
+  {
+    let seen = (await chartBadges.count()) > 0;
+    for (let z = 0; z < 4 && !seen; z++) {
+      await hf.getByRole('button', { name: 'Zoom in' }).click();
+      await page.waitForTimeout(400);
+      seen = (await chartBadges.count()) > 0;
+    }
+    expect(seen, 'a chart or table marker is drawn').toBe(true);
+  }
+  const kindLabel = await hf
+    .locator(
+      '.bv-tree-svg svg[aria-label="chart"], .bv-tree-svg svg[aria-label="table"]'
+    )
+    .first()
+    .getAttribute('aria-label');
+  const box = hf
+    .locator('.bv-tree-legend label', {
+      hasText: new RegExp(`^${kindLabel === 'chart' ? 'Chart' : 'Table'}$`)
+    })
+    .locator('input');
+  const kindBadges = hf.locator(`.bv-tree-svg svg[aria-label="${kindLabel}"]`);
+  // JupyterLab's notification toasts (seven by now, no close buttons) sit over the Legend
+  // and swallow the click: hide their container for the rest of the run
+  await page.addStyleTag({
+    content: '#react-toastify-container { display: none !important; }'
+  });
+  await box.uncheck();
+  await expect(kindBadges).toHaveCount(0);
+  await box.check();
+  await expect(kindBadges.first()).toBeAttached({ timeout: 10000 });
+  await hf.getByRole('button', { name: 'Show the marker kinds' }).click();
+
+  // 6e. grouping: by session lists fewer rows than grouped (the toggle button)
+  await hf.locator('.bv-tab', { hasText: 'changes' }).click();
+  const countRows = async () =>
+    hf.locator('[aria-label="versions"] .bv-version').count();
+  const sessionBtn = hf.locator('.bv-segment', { hasText: 'by session' });
+  const groupedRows = await countRows();
+  await sessionBtn.click();
+  await page.waitForTimeout(800);
+  const sessionRows = await countRows();
+  console.log(`S8 6e rows grouped ${groupedRows}, by session ${sessionRows}`);
+  expect(sessionRows, 'by session changes the list').not.toBe(groupedRows);
+  expect(sessionRows, 'by session has no more rows than grouped').toBeLessThan(
+    groupedRows
+  );
+  await sessionBtn.click();
+  await page.waitForTimeout(500);
+  // the list is windowed, so rendered row counts are not item counts: compare loosely
+  await expect(sessionBtn, 'toggle is off again').toHaveAttribute(
+    'aria-pressed',
+    'false'
+  );
+  expect(await countRows(), 'grouped renders more rows than by session').toBeGreaterThan(
+    sessionRows
+  );
+  // the list scrolls to the selected point; with no selection the newest row is first
+  const selectedRow = hf.locator(
+    '[aria-label="versions"] .bv-version[aria-selected="true"]'
+  );
+  if ((await selectedRow.count()) > 0) {
+    await expect(selectedRow.first(), 'selected row is in view').toBeVisible();
+  } else {
+    await expect(
+      hf.locator('[aria-label="versions"] .bv-version').first(),
+      'first row is the newest'
+    ).toBeVisible();
+  }
+  await hf.locator('.bv-tab', { hasText: 'tree' }).click();
 
   // 7. the tree shows a kernel restart on a branch
   const restartsOn = async (bid: string): Promise<number> => {
@@ -1262,13 +1434,17 @@ test('end-to-end session', async ({
     );
     await expect(pm.first()).toBeVisible({ timeout: 20000 });
     await pm.first().click();
-    await expect(popup.locator('.bv-pill')).toContainText('ghost view', {
-      timeout: 10000
-    });
+    await expect(popup.locator('.bv-book-head .bv-label')).toContainText(
+      'looking back',
+      {
+        timeout: 10000
+      }
+    );
     await popup.close();
   } finally {
     await putPlacement('panel');
   }
 
+  console.log('CSP console errors: ' + JSON.stringify(cspErrors));
   expect(mismatches, mismatches.join('\n')).toEqual([]);
 });

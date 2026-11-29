@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -124,6 +125,21 @@ class SqliteEventStore:
         with self._lock:
             with immediate(self._conn) as conn:
                 self._set_active(conn, exploration_id, branch_id)
+
+    def rename_branch(self, exploration_id, branch_id, name) -> None:
+        with self._lock:
+            with immediate(self._conn) as conn:
+                conn.execute(
+                    "INSERT INTO branch_names(exploration_id, branch_id, name, renamed_at_ms) VALUES (?,?,?,?)",
+                    (exploration_id, branch_id, name, int(time.time() * 1000)),
+                )
+
+    def branch_names(self, exploration_id) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT branch_id, name FROM branch_names WHERE exploration_id=? ORDER BY seq", (exploration_id,)
+            ).fetchall()
+        return {branch_id: name for branch_id, name in rows}  # later rows overwrite earlier ones
 
     # -- reads --------------------------------------------------------------------
 

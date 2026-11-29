@@ -216,6 +216,48 @@ const PICTOGRAMS = {
       h
     );
   },
+  // Placeholders: a pencil (a slanted bar and its tip) and a swap (two opposed arrows).
+  edit: (c, h) => {
+    poly(
+      c,
+      [
+        [0.5, -0.6],
+        [0.62, -0.48],
+        [-0.2, 0.34],
+        [-0.32, 0.22]
+      ],
+      h
+    );
+    poly(
+      c,
+      [
+        [-0.36, 0.3],
+        [-0.14, 0.4],
+        [-0.6, 0.6]
+      ],
+      h
+    );
+  },
+  type: (c, h) => {
+    poly(
+      c,
+      [
+        [-0.6, -0.3],
+        [-0.05, -0.62],
+        [-0.05, 0.02]
+      ],
+      h
+    );
+    poly(
+      c,
+      [
+        [0.6, 0.3],
+        [0.05, -0.02],
+        [0.05, 0.62]
+      ],
+      h
+    );
+  },
   chatPrompt: (c, h) =>
     poly(
       c,
@@ -323,11 +365,11 @@ const PICTOGRAMS = {
 
 const P = PICTOGRAMS;
 const GLYPHS: Record<TimelineKind, Glyph> = {
-  edit: { family: 'struct', badge: 'dot' },
+  edit: { family: 'struct', badge: 'circle', pictogram: P.edit },
   insert: { family: 'struct', badge: 'circle', pictogram: P.insert },
   delete: { family: 'struct', badge: 'circle', pictogram: P.delete },
   move: { family: 'struct', badge: 'circle', pictogram: P.move },
-  type: { family: 'struct', badge: 'dot' },
+  type: { family: 'struct', badge: 'circle', pictogram: P.type },
   run_started: { family: 'run', badge: 'square', pictogram: P.runStarted },
   run_ok: { family: 'run', badge: 'square', pictogram: P.runOk },
   run_error: { family: 'fail', badge: 'square', pictogram: P.runFailed },

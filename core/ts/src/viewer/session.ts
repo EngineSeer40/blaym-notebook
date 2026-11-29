@@ -10,6 +10,7 @@ import { initialState, navigator } from '../navigation';
 import type { INavState, IView, NavInput, NavRequest } from '../navigation';
 import type { Cancel } from '../recording/types';
 import type { Client } from './client';
+import { ClientError } from './host';
 import type { SwitchAnswer } from './host';
 import { createFocus } from './focus';
 import type { IFocusStore } from './focus';
@@ -36,7 +37,11 @@ export interface Session {
   /** The stream's state as the navigator holds it. */
   connection(): INavState['connection']['status'];
   /** Makes a branch at the viewed moment, then switches the notebook to it. */
-  continueFromHere(): void;
+  continueFromHere(name?: string): void;
+  /** The name a new branch gets when none is typed. */
+  defaultBranchName(): string;
+  /** Views a branch's latest state (looking, not switching). */
+  selectBranch(branchId: string): void;
   /** Switches the notebook to a branch, from its tip. */
   switchTo(branchId: string): void;
   /** The plain reason "continue from here" is refused right now (the moment is unsettled, or a change is under way); undefined when it would go ahead. */
@@ -55,6 +60,8 @@ export interface Session {
   subscribe(fn: (view: IView) => void): () => void;
   /** Resolves to the active branch once it is known: at once when given, else after the first outline. */
   branch(): Promise<string>;
+  /** Reads the outline again and feeds it to the navigator. */
+  refreshOutline(): Promise<void>;
   /** Fetches the outline and starts following the stream. */
   start(): void;
   stop(): void;
@@ -119,7 +126,9 @@ export function createSession(o: SessionOptions): Session {
       nav.view !== before ||
       nav.connection.status !== beforeStatus ||
       nav.active.tip !== beforeTip ||
-      nav.active.branchId !== beforeBranch
+      nav.active.branchId !== beforeBranch ||
+      nav.pending !== beforePending ||
+      problem !== beforeProblem
     ) {
       for (const fn of Array.from(subscribers)) {
         fn(nav.view);
@@ -199,7 +208,10 @@ export function createSession(o: SessionOptions): Session {
       if (request.type === 'createBranch' || request.type === 'switchBranch') {
         feed({
           type: 'switchFailed',
-          reason: 'Blaym could not be reached; nothing was changed'
+          reason:
+            error instanceof ClientError && error.kind === 'http'
+              ? `the server refused the request (${error.status ?? 'error'}); nothing was changed`
+              : 'Blaym could not be reached; nothing was changed'
         });
       }
     }
@@ -233,7 +245,9 @@ export function createSession(o: SessionOptions): Session {
     activeBranchId: () => nav.active.branchId,
     activeTip: () => nav.active.tip,
     backToNow: () => feed({ type: 'backToNow' }),
-    continueFromHere: () => feed({ type: 'continueFromHere' }),
+    continueFromHere: name => feed({ type: 'continueFromHere', name }),
+    defaultBranchName: autoName,
+    selectBranch: branchId => feed({ type: 'selectBranch', branchId }),
     switchTo: branchId => feed({ type: 'switchTo', branchId }),
     problem: () => problem,
     continueBlocked: () =>
@@ -248,6 +262,7 @@ export function createSession(o: SessionOptions): Session {
         }
       }
     },
+    refreshOutline,
     subscribe(fn) {
       subscribers.add(fn);
       return () => {

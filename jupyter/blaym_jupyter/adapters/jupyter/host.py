@@ -10,6 +10,7 @@ order on shutdown: recorders first (open runs are finished as interrupted), then
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -41,6 +42,9 @@ SERVER_INSTANCE_ID = "blaym-server"
 class BlaymHost:
     def __init__(self, config: BlaymConfig, *, root_dir: str | Path | None = None):
         root = Path(config.root).expanduser()
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if os.name == "posix":
+            root.chmod(0o700)  # user-private: the store, blobs and records below inherit the closed folder
         self.config = config
         self.authorizer = JupyterAuthorizer()
         self._credential = self.authorizer.mint()  # for the in-process recorders only

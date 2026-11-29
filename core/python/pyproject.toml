@@ -6,15 +6,29 @@ build-backend = "hatchling.build"
 name = "blaym-notebook"
 version = "0.1.0"
 description = "Editor-neutral core of Blaym for notebooks: history, store, service and recording"
-license = "MIT"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
-dependencies = ["blaym-notebook-types"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Framework :: Jupyter",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = ["blaym-notebook-types>=0.1,<0.2", "pydantic>=2", "watchdog>=3"]
 
+[project.urls]
+Homepage = "https://github.com/EngineSeer40/blaym-notebook"
+Issues = "https://github.com/EngineSeer40/blaym-notebook/issues"
+Source = "https://github.com/EngineSeer40/blaym-notebook"
 [tool.uv.sources]
 blaym-notebook-types = { path = "../../../blaym-notebook-types", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["blaym_notebook"]
-
-[tool.hatch.build.targets.wheel.force-include]
-"blaym_notebook/viewer_static" = "blaym_notebook/viewer_static"
+exclude = ["**/tests", "blaym_notebook/testing"]

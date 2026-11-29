@@ -1,0 +1,73 @@
+name: Release
+
+# Release order: tag blaym-notebook-types first (its own repo), then tag this repo.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+        with:
+          path: blaym-notebook
+
+      - name: Check out the contracts repo beside it
+        uses: actions/checkout@v4
+        with:
+          repository: EngineSeer40/blaym-notebook-types
+          path: blaym-notebook-types
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install packages
+        working-directory: blaym-notebook
+        run: |
+          uv sync
+          uv pip install hatchling
+          yarn install --frozen-lockfile
+
+      - name: Build the release packages
+        working-directory: blaym-notebook
+        env:
+          UV_OFFLINE: "0"
+        run: scripts/release/build.sh
+
+      # blaym-notebook-types is published from its own repo, so it is left out here.
+      - name: Keep only this repo's packages
+        working-directory: blaym-notebook
+        run: |
+          mkdir ../publish
+          cp dist/blaym_notebook-* dist/blaym_jupyter-* ../publish/
+          ls -l ../publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publish
+          path: publish/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/

@@ -48,6 +48,7 @@ ROUTES: tuple[Route, ...] = (
     Route("search", "GET", "/search", "query:explorationId,query,kinds?,limit?", "SearchResponse"),
     Route("create_branch", "POST", "/branches/create", "CreateBranchRequest", "CreateBranchResponse"),
     Route("set_active_branch", "POST", "/branches/active", "SetActiveBranchRequest", "SetActiveBranchResponse"),
+    Route("rename_branch", "POST", "/branches/rename", "RenameBranchRequest", "RenameBranchResponse"),
     Route("get_blob", "GET", "/blobs/{explorationId}/{contentHash}", "none", "bytes"),
     Route("stream", "GET", "/stream", "query:explorationId,afterTick?", "event-stream"),
     Route("viewer_asset", "GET", "/viewer/{name}", "none", "bytes"),

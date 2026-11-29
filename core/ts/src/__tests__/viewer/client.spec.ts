@@ -150,4 +150,25 @@ describe('viewer client', () => {
     expect(log.slice(2)).toEqual(['disconnected', 'reconnected']);
     stop();
   });
+
+  test('a direct POST carries the _xsrf cookie as a header', async () => {
+    const seen: any[] = [];
+    const fakeFetch = (async (_url: string, init: any) => {
+      seen.push(init);
+      return { ok: true, json: async () => ({}) };
+    }) as unknown as typeof fetch;
+    const client = createClient({
+      backend: { kind: 'direct', base: '/api', fetch: fakeFetch },
+      scheduler: fakeScheduler()
+    });
+    document.cookie = '_xsrf=abc%3D; path=/';
+    await client.createBranch({
+      explorationId: 'e1',
+      fromBranchId: 'b',
+      fromTick: 1,
+      name: 'n'
+    });
+    document.cookie = '_xsrf=; path=/; max-age=0';
+    expect(seen[0].headers['X-XSRFToken']).toBe('abc=');
+  });
 });

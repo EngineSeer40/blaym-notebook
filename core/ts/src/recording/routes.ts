@@ -33,6 +33,7 @@ export const ROUTES = {
   search: { method: 'GET', path: '/search' },
   create_branch: { method: 'POST', path: '/branches/create' },
   set_active_branch: { method: 'POST', path: '/branches/active' },
+  rename_branch: { method: 'POST', path: '/branches/rename' },
   get_blob: { method: 'GET', path: '/blobs/{explorationId}/{contentHash}' },
   stream: { method: 'GET', path: '/stream' },
   viewer_asset: { method: 'GET', path: '/viewer/{name}' }

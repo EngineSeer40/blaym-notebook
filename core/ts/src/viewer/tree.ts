@@ -16,11 +16,15 @@ import { renderIcon } from './icons';
 import { createOverview } from './overview';
 import type { Session } from './session';
 import type { Timelines } from './timelines';
+import type { VersionMode } from './modes';
 import {
+  DRAWN_KINDS,
+  PLAIN,
   binsAt,
-  branchLabel,
+  iconKey,
   connectorEnd,
   layoutTree,
+  pickTarget,
   rowsAt
 } from './treelayout';
 import type { TreeBin, TreeLayout, TreeMarker, TreeRow } from './treelayout';
@@ -39,61 +43,56 @@ import {
 } from './treeview';
 import type { Viewport } from './treeview';
 import { formatTime } from './versions';
+import { SLOW_DRAG_POINTS_PER_S } from './frames';
 import type { Frames } from './frames';
+
+/** The icon a marker is drawn with: its key (most notable kind in the item), not its last entry. */
+const markIcon = (key: string) =>
+  key === 'branch' ? 'branch_point' : key === 'ai_edit' ? 'edit' : iconKey(key);
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 /** The zoom the tree opens at, in pixels per position. */
 const START_STEP = 12;
-/** How long a manual scroll pauses auto-follow, in milliseconds. */
-const MANUAL_PAUSE = 800;
 /** The far-jump animation, in milliseconds. */
 const ANIMATE_MS = 250;
 /** A far jump is animated only when it is longer than this, in pixels. */
 const FAR = 40;
 /** One zoom button press, as a factor. */
 const ZOOM_BUTTON = 1.5;
-/** Play steps this many ticks a second. */
-const PLAY_RATE = 10;
+/** A held arrow steps this many times a second. */
+const KEY_RATE = 30;
+const LEGEND_ICON = 22;
 /** A requested step counts as in flight for this long, in milliseconds. */
 const IN_FLIGHT = 600;
+/** The window drag speed is measured over, and how long after a crossing the view counts as moving. */
+const DRAG_WINDOW_MS = 300;
+const DRAG_HOLD_MS = 1000;
+/** A press that moves further than this is a drag. */
+const DRAG_PX = 4;
 const PAD = 20;
 const LANE_ORIGIN = 26;
 const LANE_GAP = 32;
 /** The icon's box; its badge is two thirds of it, about 22 px. */
 const ICON = 33;
 const ROW_ICON = 21;
-/** A plain dot is drawn only with this much room to both neighbours on its lane, in pixels. */
-const DOT_ROOM = 22;
 /** The section drawn beyond the visible part, in pixels. */
 const MARGIN = 240;
 /** How near a pointer must be to a badge or a lane, in pixels. */
 const REACH = 12;
 const CHAR_PX = 6.6;
-/** Steps that are only a small dot (with a tooltip); an AI code change is always a badge, key `ai_edit`. */
-const PLAIN = new Set([
-  'edit',
-  'run_ok',
-  'run_started',
-  'chat_reply',
-  'move',
-  'delete',
-  'type',
-  'text_output',
-  'snapshot',
-  'kernel_start',
-  'other'
-]);
 const EMPTY_WIDTH = 280;
 
 export interface TreeOptions {
   /** Opening zoom in pixels per position, and the opening scroll: `oldest`, or an offset in pixels (default: the newest end). For the harness. */
   zoom?: number;
   scroll?: 'oldest' | number;
-  /** Auto-follow, as remembered, and where to remember a change. */
-  follow?: boolean;
-  onFollowChange?(on: boolean): void;
-  /** Told when the playhead is moving (a drag, Play, key steps) and when the pointer is released. */
+  /** Told when the playhead is moving (a drag, key steps) and when the pointer is released. */
   frames?: Frames;
+  /** The kinds switched off in the Legend, as remembered, and where to remember a change. */
+  /** Opens with the Legend showing. For the harness. */
+  legend?: boolean;
+  hidden?: string[];
+  onHiddenChange?(hidden: string[]): void;
 }
 
 export interface TreeView {
@@ -101,6 +100,8 @@ export interface TreeView {
   update(): void;
   /** Draws again, for when the tree has just become visible; keeps the scroll position. */
   refresh(): void;
+  /** Sets the grouping and draws again. */
+  setMode(mode: VersionMode): void;
 }
 
 function node<K extends keyof SVGElementTagNameMap>(
@@ -119,20 +120,10 @@ function node<K extends keyof SVGElementTagNameMap>(
 }
 
 const itemOf = (m: TreeMarker): IFocusItem => ({
-  firstTick: m.tick,
+  firstTick: m.firstTick,
   lastTick: m.tick,
   kind: m.entry.kind
 });
-
-function nearestByPos(list: TreeMarker[], pos: number): TreeMarker | null {
-  let best: TreeMarker | null = null;
-  for (const m of list) {
-    if (!best || Math.abs(m.pos - pos) < Math.abs(best.pos - pos)) {
-      best = m;
-    }
-  }
-  return best;
-}
 
 export function createTree(
   target: HTMLElement,
@@ -150,12 +141,29 @@ export function createTree(
   };
   let bins: TreeBin[] = [];
   let byBranch = new Map<string, TreeMarker[]>();
-  let roomy = new Set<TreeMarker>();
+  let stickies: [string, number][] = [];
+  const hidden = new Set(options.hidden ?? []);
   let rows: TreeRow[] = [];
   let rowY = new Map<TreeRow, number>();
-  let picked: string | undefined;
-  let scrub: { branchId: string; marker: TreeMarker } | null = null;
+  let scrub: { branchId: string; marker: TreeMarker; tick: number } | null =
+    null;
+  let mode: VersionMode = 'grouped';
   let scrubbing = false;
+  // Drag speed: when each point was crossed lately, the line index last at, and the last crossing.
+  const crossings: number[] = [];
+  let lineAt = -1;
+  let lastCross = 0;
+  let dragged = false;
+  // The press on a marker or branch lane, a click until it moves.
+  let press:
+    | {
+        marker?: TreeMarker;
+        branchId: string;
+        x: number;
+        y: number;
+        moved: boolean;
+      }
+    | undefined;
   let raf = 0;
   let dirty = false;
   let sent: number | undefined;
@@ -165,17 +173,14 @@ export function createTree(
   let off = 0;
   let opened = false;
   let anim: { from: number; to: number; t0: number } | null = null;
-  let follow = options.follow !== false;
-  let manualUntil = 0;
+  // True after a key or click selection (and at the start): the playhead is kept in view. A manual scroll clears it, and never moves the playhead.
+  let reveal = true;
   let lastClientY: number | undefined;
-  let playing = false;
-  let lastStep = 0;
   let requested: { tick: number; at: number } | undefined;
 
   target.replaceChildren();
   const root = document.createElement('div');
   root.className = 'bv-tree-root';
-  root.tabIndex = 0;
   const bar = document.createElement('div');
   bar.className = 'bv-tree-bar';
   const button = (text: string, label: string) => {
@@ -190,24 +195,9 @@ export function createTree(
   const zoomOut = button('\u2212', 'Zoom out');
   const zoomIn = button('+', 'Zoom in');
   const fit = button('fit', 'Fit the whole history');
-  const playBtn = button('Play', 'Play forward along this branch');
-  const followLabel = document.createElement('label');
-  followLabel.className = 'bv-tree-follow';
-  const followBox = document.createElement('input');
-  followBox.type = 'checkbox';
-  followBox.checked = follow;
-  followLabel.append(followBox, ' follow');
-  followLabel.title = 'Scroll to keep the playhead in view';
-  // The selected branch's name, with "switch to this branch" when it is not the one being recorded.
-  const branchName = document.createElement('span');
-  branchName.className = 'bv-tree-branch';
-  const switchBtn = button(
-    'switch to this branch',
-    "Switch the notebook to this branch's latest state"
-  );
-  switchBtn.classList.add('bv-tree-switch');
-  switchBtn.addEventListener('click', () => session.switchTo(selectedBranch()));
-  bar.append(zoomOut, zoomIn, fit, followLabel, playBtn, branchName, switchBtn);
+  const legendBtn = button('Legend', 'Show the marker kinds');
+  legendBtn.setAttribute('aria-pressed', String(options.legend === true));
+  bar.append(zoomOut, zoomIn, fit, legendBtn);
   const body = document.createElement('div');
   body.className = 'bv-tree-body';
   const win = document.createElement('div');
@@ -231,9 +221,12 @@ export function createTree(
   const empty = document.createElement('p');
   empty.className = 'bv-muted bv-version-empty';
   empty.textContent = 'No history yet.';
+  const legend = document.createElement('div');
+  legend.className = 'bv-tree-legend';
+  legend.hidden = options.legend !== true;
   inner.append(svg, tip);
   scroll.append(inner);
-  win.append(scroll, offBtn);
+  win.append(scroll, offBtn, legend);
   body.append(win, ovHost);
   root.append(bar, body);
   target.append(root);
@@ -258,19 +251,31 @@ export function createTree(
     if (key === 'branch') {
       return branch;
     }
-    const label = LABELS[entry.kind] ?? entry.kind;
-    return entry.cellId && /^(chart|table|run_error)$/.test(entry.kind)
+    const kind = key === 'ai_edit' || key === 'edit_start' ? 'edit' : key;
+    const label = LABELS[kind] ?? LABELS[entry.kind] ?? entry.kind;
+    return entry.cellId && /^(chart|table|run_error)$/.test(LABELS[kind] ? kind : entry.kind)
       ? `${label} · ${nameCell(entry.cellId, entry.cellIndex)}`
       : label;
   };
 
-  const selectedBranch = () => picked ?? session.view().branchId;
+  /** The viewed branch: the one selection, shared with the branch dropdown. */
+  const selectedBranch = () => session.view().branchId;
 
   /** The marker at or before `tick` on the branch's line, for the playhead. */
   function playheadMarker(): TreeMarker | null {
     const view = session.view();
     if (view.tick === undefined) {
       return null;
+    }
+    const tick = view.tick;
+    const covering = layout.markers.find(
+      m =>
+        m.firstTick <= tick &&
+        tick <= m.tick &&
+        layout.stepTicks.get(m.branchId)?.includes(tick)
+    );
+    if (covering) {
+      return covering;
     }
     let best: TreeMarker | null = null;
     for (const m of layout.markers) {
@@ -300,10 +305,6 @@ export function createTree(
     const lo = viewTop - MARGIN;
     const hi = viewBottom + MARGIN;
     const sel = selectedBranch();
-    const meta = timelines.branches().find(b => b.branchId === sel);
-    branchName.textContent = meta ? branchLabel(meta) : '';
-    switchBtn.hidden = !meta || sel === session.activeBranchId();
-    switchBtn.disabled = session.switching();
     inner.style.setProperty('height', `${s.height}px`);
     svg.setAttribute('height', String(s.height));
     scroll.scrollTop = off;
@@ -355,11 +356,34 @@ export function createTree(
       out.push(p);
     }
 
-    // Badges and dots.
+    // Badges.
     const selected = session.focus.get().selected;
+    const tick = (b: TreeBin, pos: number) => {
+      const y = s.px(pos);
+      if (y < lo || y > hi) {
+        return;
+      }
+      const x = g.laneX(b.lane);
+      const t = node(
+        'line',
+        { x1: x - 7, x2: x + 7, y1: y, y2: y },
+        'bv-tree-tick'
+      );
+      if (b.branchId === sel) {
+        t.classList.add('bv-tree-lane-sel');
+      }
+      out.push(t);
+    };
     for (const b of bins) {
       const m = b.topMarker;
-      if (!m) {
+      // No icon at this zoom (or switched off): a small tick keeps the stop visible.
+      if (!m || PLAIN.has(m.key) || hidden.has(iconKey(m.key))) {
+        if (b.count > 0 && !(m && PLAIN.has(m.key))) {
+          tick(b, b.startPos);
+          if (b.endPos !== b.startPos) {
+            tick(b, b.endPos);
+          }
+        }
         continue;
       }
       const y = s.px(m.pos);
@@ -367,17 +391,14 @@ export function createTree(
         continue;
       }
       const x = g.laneX(m.lane);
+      if (PLAIN.has(m.key) || hidden.has(iconKey(m.key))) {
+        continue;
+      }
       if (selected && selected.firstTick === m.tick) {
         out.push(node('circle', { cx: x, cy: y, r: 14 }, 'bv-tree-ring'));
       }
-      if (PLAIN.has(m.key)) {
-        if (roomy.has(m)) {
-          out.push(node('circle', { cx: x, cy: y, r: 3.5 }, 'bv-tree-dot'));
-        }
-        continue;
-      }
       const icon = renderIcon(
-        m.key === 'branch' ? 'branch_point' : m.entry.kind,
+        markIcon(m.key),
         m.entry.author,
         m.entry.confidence,
         ICON
@@ -407,13 +428,13 @@ export function createTree(
       if (y < lo || y > hi) {
         continue;
       }
-      if (y > stripTop - 8) {
+      if (y > stripTop - 8 || hidden.has(r.key)) {
         continue;
       }
       rowY.set(r, y);
       const isSel = r.marker.branchId === sel;
       const icon = renderIcon(
-        r.key === 'branch' ? 'branch_point' : r.marker.entry.kind,
+        markIcon(r.key),
         r.marker.entry.author,
         r.marker.entry.confidence,
         ROW_ICON
@@ -438,6 +459,7 @@ export function createTree(
       }
       out.push(text);
     }
+    stickies = sticky.map((l, i) => [l.branchId, stripTop + 12 + i * 16]);
     if (sticky.length) {
       out.push(
         node(
@@ -492,28 +514,17 @@ export function createTree(
     svg.replaceChildren(...out);
   }
 
-  /** The bins, rows and room for dots at the current zoom. */
+  /** The bins and rows at the current zoom. */
   function relayout(): void {
-    const v = vp();
     bins = binsAt(layout, 1 / step);
     rows = rowsAt(layout, 1 / step, rowText);
-    roomy = new Set();
-    const px = (pos: number) => alongOf(v, pos);
-    for (const list of byBranch.values()) {
-      list.forEach((m, i) => {
-        const before = i > 0 ? px(list[i - 1].pos) - px(m.pos) : Infinity;
-        const after =
-          i < list.length - 1 ? px(m.pos) - px(list[i + 1].pos) : Infinity;
-        if (Math.min(before, after) >= DOT_ROOM) {
-          roomy.add(m);
-        }
-      });
-    }
   }
 
   function update(): void {
-    layout = layoutTree({ branches: timelines.branches() }, id =>
-      timelines.own(id)
+    layout = layoutTree(
+      { branches: timelines.branches() },
+      id => timelines.own(id),
+      mode
     );
     byBranch = new Map();
     for (const m of layout.markers) {
@@ -538,41 +549,26 @@ export function createTree(
     return { x: ev.clientX - r.left, y: ev.clientY - r.top };
   };
 
-  /** The branch and marker under a point: a text row, or a lane (with its nearest badge). */
-  function hit(
-    x: number,
-    y: number
-  ): { branchId: string; marker: TreeMarker; near: boolean } | null {
+  /** What a press or hover at a point means; the geometry is the last drawing's. */
+  const pick = (x: number, y: number) => {
     const g = geo();
-    if (x >= g.labelX - 6) {
-      for (const [r, ry] of rowY) {
-        if (Math.abs(ry - y) <= 12) {
-          return { branchId: r.marker.branchId, marker: r.marker, near: false };
-        }
-      }
-      return null;
-    }
-    const pos = posOf(vp(), y);
-    let best: { branchId: string; d: number } | null = null;
-    for (const l of layout.lanes) {
-      if (Math.abs(g.laneX(l.lane) - x) > REACH) {
-        continue;
-      }
-      const d = Math.max(l.firstPos - pos, pos - l.lastPos, 0);
-      if (!best || d < best.d) {
-        best = { branchId: l.branchId, d };
-      }
-    }
-    const list = best ? byBranch.get(best.branchId) : undefined;
-    const marker = list ? nearestByPos(list, pos) : null;
-    return best && marker
-      ? {
-          branchId: best.branchId,
-          marker,
-          near: Math.abs(alongOf(vp(), marker.pos) - y) <= REACH
-        }
-      : null;
-  }
+    return pickTarget(
+      layout,
+      {
+        labelX: g.labelX,
+        laneX: g.laneX,
+        px: pos => alongOf(vp(), pos),
+        reach: REACH,
+        rows: [...rowY],
+        stickies,
+        bins
+      },
+      x,
+      y,
+      selectedBranch(),
+      hidden
+    );
+  };
 
   /** Asks for a frame of the loop. */
   function kick(): void {
@@ -589,29 +585,33 @@ export function createTree(
 
   const lineTicks = () => timelines.viewed().map(e => e.tick);
 
-  /** The tick one step from `base` along the viewed line (`dir` 1 is newer); undefined past the ends. */
-  function nextTick(base: number | undefined, dir: 1 | -1): number | undefined {
-    const ticks = lineTicks();
+  /** The point one step from `base` along the viewed branch's whole line (`dir` 1 is newer); undefined past the ends. */
+  function nextPoint(
+    base: number | undefined,
+    dir: 1 | -1
+  ): TreeMarker | undefined {
+    const points = layout.lineMarkers.get(session.view().branchId) ?? [];
     return dir > 0
-      ? ticks.find(t => base !== undefined && t > base)
-      : [...ticks].reverse().find(t => base === undefined || t < base);
+      ? points.find(m => base !== undefined && m.tick > base)
+      : [...points].reverse().find(m => base === undefined || m.tick < base);
   }
 
-  /** Moves the viewed branch's playhead along its line. Returns false at the end. */
+  /** Moves the viewed branch's playhead one point along its line and selects it. Returns false at the end. */
   function stepTick(dir: 1 | -1): boolean {
     const view = session.view();
     const base =
       requested && now() - requested.at < IN_FLIGHT
         ? requested.tick
         : view.tick;
-    const tick = nextTick(base, dir);
-    if (tick === undefined) {
+    const point = nextPoint(base, dir);
+    if (point === undefined) {
       return false;
     }
-    requested = { tick, at: now() };
-    manualUntil = 0;
+    requested = { tick: point.tick, at: now() };
+    reveal = true;
     options.frames?.moving();
-    session.focus.goto(view.branchId, tick);
+    session.focus.goto(view.branchId, point.tick);
+    session.focus.select(itemOf(point));
     return true;
   }
 
@@ -633,10 +633,10 @@ export function createTree(
     invalidate();
   }
 
-  /** Auto-follow: keep the playhead inside the inner margin; off the window altogether, animate back. */
+  /** After a key or click selection: keep the playhead inside the inner margin; off the window altogether, animate back. */
   function followHead(): void {
     const head = playheadMarker();
-    if (!follow || !head || scrubbing || now() < manualUntil) {
+    if (!reveal || !head || scrubbing) {
       return;
     }
     const r = followOff(vp(), off, head.pos);
@@ -657,12 +657,15 @@ export function createTree(
     invalidate();
   }
 
-  /** The one loop: scrub requests, animation, edge scrolling, Play and drawing. */
-  function loop(t: number): void {
+  /** The one loop: scrub requests, animation, edge scrolling and drawing. */
+  function loop(): void {
     raf = 0;
-    if (scrub && scrub.marker.tick !== sent) {
-      sent = scrub.marker.tick;
-      session.focus.goto(scrub.branchId, scrub.marker.tick);
+    if (scrubbing && dragged && now() - lastCross < DRAG_HOLD_MS) {
+      options.frames?.moving(dragSpeed() < SLOW_DRAG_POINTS_PER_S);
+    }
+    if (scrub && scrub.tick !== sent) {
+      sent = scrub.tick;
+      session.focus.goto(scrub.branchId, scrub.tick);
     }
     if (anim) {
       const k = Math.min(1, (now() - anim.t0) / ANIMATE_MS);
@@ -684,26 +687,13 @@ export function createTree(
         scrubTo(scrub.branchId, off + a);
       }
     }
-    if (playing && t - lastStep >= 1000 / PLAY_RATE) {
-      lastStep = t;
-      if (!stepTick(1)) {
-        stopPlay();
-        session.backToNow();
-      }
-    }
     if (dirty) {
       dirty = false;
       draw();
     }
-    if (anim || scrubbing || playing) {
+    if (anim || scrubbing) {
       kick();
     }
-  }
-
-  function stopPlay(): void {
-    playing = false;
-    playBtn.textContent = 'Play';
-    playBtn.setAttribute('aria-pressed', 'false');
   }
 
   function showTip(m: TreeMarker | null): void {
@@ -740,80 +730,163 @@ export function createTree(
     }
   }
 
+  /** Points crossed a second over the last `DRAG_WINDOW_MS`; 0 with fewer than two crossings. */
+  function dragSpeed(): number {
+    const t = now();
+    while (crossings.length && t - crossings[0] > DRAG_WINDOW_MS) {
+      crossings.shift();
+    }
+    const n = crossings.length;
+    return n < 2
+      ? 0
+      : ((n - 1) * 1000) / Math.max(1, crossings[n - 1] - crossings[0]);
+  }
+
   function scrubTo(branchId: string, y: number): void {
-    const list = byBranch.get(branchId);
-    const marker = list ? nearestByPos(list, posOf(vp(), y)) : null;
-    if (marker && marker.tick !== scrub?.marker.tick) {
+    const line = layout.lineMarkers.get(branchId) ?? [];
+    const pos = posOf(vp(), y);
+    let at = -1;
+    line.forEach((m, i) => {
+      if (at < 0 || Math.abs(m.pos - pos) < Math.abs(line[at].pos - pos)) {
+        at = i;
+      }
+    });
+    const marker = at >= 0 ? line[at] : undefined;
+    if (marker && marker.tick !== scrub?.tick) {
       if (scrub) {
         // Not the first press: the playhead is being dragged.
-        options.frames?.moving();
+        dragged = true;
+        lastCross = now();
+        for (let i = Math.abs(at - lineAt); i > 0; i--) {
+          crossings.push(lastCross);
+        }
       }
-      scrub = { branchId, marker };
-      picked = branchId;
+      lineAt = at;
+      scrub = { branchId, marker, tick: marker.tick };
       invalidate();
     }
   }
 
-  inner.addEventListener('pointerdown', ev => {
-    const p = at(ev);
-    root.focus({ preventScroll: true });
-    const h = layout.size ? hit(p.x, p.y) : null;
-    if (!h) {
-      return;
-    }
+  /** Starts a drag scrub on a branch at y. */
+  function startScrub(ev: PointerEvent, branchId: string, y?: number): void {
     scrubbing = true;
     lastClientY = ev.clientY;
     kick();
     sent = undefined;
     scrub = null;
+    dragged = false;
+    crossings.length = 0;
     inner.setPointerCapture(ev.pointerId);
     hover(null);
-    scrubTo(h.branchId, alongOf(vp(), h.marker.pos));
+    if (y !== undefined) {
+      scrubTo(branchId, y);
+    }
+  }
+
+  /** The moment on a branch's line nearest the playhead's tick (the newest when live). */
+  function selectBranch(branchId: string): void {
+    const line = layout.lineMarkers.get(branchId) ?? [];
+    const at = session.view().tick ?? Infinity;
+    let best: TreeMarker | undefined;
+    for (const m of line) {
+      if (!best || Math.abs(m.tick - at) < Math.abs(best.tick - at)) {
+        best = m;
+      }
+    }
+    if (best) {
+      options.frames?.moving();
+      session.focus.goto(branchId, best.tick);
+      session.focus.select(itemOf(best));
+      options.frames?.release();
+    }
+  }
+
+  inner.addEventListener('pointerdown', ev => {
+    if (!layout.size) {
+      return;
+    }
+    const p = at(ev);
+    const t = pick(p.x, p.y);
+    if (t.kind === 'row') {
+      startScrub(ev, t.marker.branchId, alongOf(vp(), t.marker.pos));
+    } else if (t.kind === 'marker' || t.kind === 'branch') {
+      // A click until the pointer moves more than DRAG_PX; then a drag on that branch.
+      press = {
+        marker: t.kind === 'marker' ? t.marker : undefined,
+        branchId: t.kind === 'marker' ? t.marker.branchId : t.branchId,
+        x: ev.clientX,
+        y: ev.clientY,
+        moved: false
+      };
+      startScrub(ev, press.branchId);
+    } else {
+      startScrub(ev, t.branchId, p.y);
+    }
   });
   inner.addEventListener('pointermove', ev => {
     const p = at(ev);
     lastClientY = ev.clientY;
-    if (scrubbing && scrub) {
-      scrubTo(scrub.branchId, p.y);
+    if (scrubbing && press && !press.moved) {
+      if (Math.hypot(ev.clientX - press.x, ev.clientY - press.y) <= DRAG_PX) {
+        return;
+      }
+      press.moved = true;
+    }
+    if (scrubbing && (scrub || press)) {
+      scrubTo((scrub ?? press!).branchId, p.y);
       return;
     }
-    const h = layout.size ? hit(p.x, p.y) : null;
-    hover(h && h.near ? h.marker : null);
+    const t = layout.size ? pick(p.x, p.y) : null;
+    hover(t && t.kind === 'marker' ? t.marker : null);
   });
   const release = () => {
     if (!scrubbing) {
       return;
     }
     scrubbing = false;
+    reveal = true;
     options.frames?.release();
-    if (scrub) {
+    const clicked = press && !press.moved ? press : undefined;
+    press = undefined;
+    if (clicked?.marker) {
+      session.focus.goto(clicked.marker.branchId, clicked.marker.tick);
+      session.focus.select(itemOf(clicked.marker));
+    } else if (clicked) {
+      selectBranch(clicked.branchId);
+    } else if (scrub) {
       const done = scrub;
       scrub = null;
       session.focus.select(itemOf(done.marker));
-      if (done.marker.tick !== sent) {
-        session.focus.goto(done.branchId, done.marker.tick);
+      if (done.tick !== sent) {
+        session.focus.goto(done.branchId, done.tick);
       }
     }
     invalidate();
   };
   inner.addEventListener('pointerup', release);
-  inner.addEventListener('pointercancel', release);
+  inner.addEventListener('pointercancel', () => {
+    // A cancelled press is not a click.
+    if (press) {
+      press.moved = true;
+    }
+    release();
+  });
   inner.addEventListener('pointerleave', () => hover(null));
 
-  // Wheel scrolls; ctrl+wheel (also a trackpad pinch) zooms around the pointer.
+  // Wheel scrolls; ctrl+wheel (also a trackpad pinch) and shift+wheel (gentler) zoom around the pointer.
   scroll.addEventListener(
     'wheel',
     ev => {
       ev.preventDefault();
       const unit = ev.deltaMode === 1 ? 16 : 1;
-      if (ev.ctrlKey) {
+      if (ev.ctrlKey || ev.shiftKey) {
         zoomAt(
-          Math.exp(-ev.deltaY * unit * 0.01),
+          Math.exp(-ev.deltaY * unit * (ev.ctrlKey ? 0.01 : 0.0025)),
           ev.clientY - scroll.getBoundingClientRect().top
         );
         return;
       }
-      manualUntil = now() + MANUAL_PAUSE;
+      reveal = false;
       scrollNow(off + ev.deltaY * unit);
     },
     { passive: false }
@@ -829,32 +902,14 @@ export function createTree(
     relayout();
     invalidate();
   });
-  followBox.addEventListener('change', () => {
-    follow = followBox.checked;
-    options.onFollowChange?.(follow);
-    followHead();
-  });
   offBtn.addEventListener('click', () => {
     const head = playheadMarker();
-    manualUntil = 0;
     if (head) {
       animateTo(centerOff(vp(), head.pos));
     }
   });
-  playBtn.addEventListener('click', () => {
-    if (playing) {
-      stopPlay();
-      return;
-    }
-    playing = true;
-    lastStep = 0;
-    manualUntil = 0;
-    playBtn.textContent = 'Pause';
-    playBtn.setAttribute('aria-pressed', 'true');
-    kick();
-  });
   overview.onPick((pos, animate) => {
-    manualUntil = now() + MANUAL_PAUSE;
+    reveal = false;
     const to = centerOff(vp(), pos);
     if (animate && Math.abs(to - off) > FAR) {
       animateTo(to);
@@ -863,27 +918,111 @@ export function createTree(
     }
   });
 
-  // Keys while the tree has focus: Up and Down one tick on the viewed line, Home and End its ends, Escape back to now.
-  root.addEventListener('keydown', ev => {
+  // Keys, anywhere on the page but in a text field: Up and Down one point on the viewed line (a held key repeats on the tree's own timer), Home and End its ends, Escape back to now.
+  let keyDir: 1 | -1 | 0 = 0;
+  let keyTimer = 0;
+  const stopKey = () => {
+    keyDir = 0;
+    window.clearInterval(keyTimer);
+  };
+  const inField = (t: EventTarget | null) =>
+    t instanceof HTMLElement &&
+    (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+  document.addEventListener('keydown', ev => {
+    if (
+      layout.size === 0 ||
+      !root.isConnected ||
+      root.offsetParent === null ||
+      ev.defaultPrevented ||
+      ev.ctrlKey ||
+      ev.metaKey ||
+      ev.altKey ||
+      inField(ev.target)
+    ) {
+      return;
+    }
     const view = session.view();
     const ticks = lineTicks();
     if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
       ev.preventDefault();
-      stepTick(ev.key === 'ArrowUp' ? 1 : -1);
+      const dir = ev.key === 'ArrowUp' ? 1 : -1;
+      if (ev.repeat || keyDir === dir) {
+        return;
+      }
+      stopKey();
+      keyDir = dir;
+      stepTick(dir);
+      keyTimer = window.setInterval(() => stepTick(dir), 1000 / KEY_RATE);
     } else if (ev.key === 'Home' || ev.key === 'End') {
       ev.preventDefault();
       const tick = ev.key === 'Home' ? ticks[ticks.length - 1] : ticks[0];
-      manualUntil = 0;
+      reveal = true;
       if (tick !== undefined) {
         requested = { tick, at: now() };
         session.focus.goto(view.branchId, tick);
       }
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
-      stopPlay();
-      manualUntil = 0;
+      reveal = true;
       session.backToNow();
     }
+  });
+  document.addEventListener('keyup', stopKey);
+  window.addEventListener('blur', stopKey);
+
+  // The Legend: one checkbox per drawn kind and the author key.
+  const kindIcon = (kind: string, ai = false, guess = false) =>
+    renderIcon(
+      kind === 'ai_edit' ? 'edit' : kind === 'branch' ? 'branch_point' : kind,
+      ai || kind === 'ai_edit' ? 'ai' : null,
+      guess ? 'guess' : ai || kind === 'ai_edit' ? 'known' : null,
+      LEGEND_ICON
+    );
+  const heading = (text: string) => {
+    const h = document.createElement('h4');
+    h.textContent = text;
+    return h;
+  };
+  legend.append(heading('Marker kinds'));
+  for (const kind of DRAWN_KINDS) {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !hidden.has(kind);
+    box.addEventListener('change', () => {
+      if (box.checked) {
+        hidden.delete(kind);
+      } else {
+        hidden.add(kind);
+      }
+      options.onHiddenChange?.([...hidden]);
+      invalidate();
+    });
+    const text = document.createElement('span');
+    text.textContent =
+      kind === 'ai_edit'
+        ? 'AI code change'
+        : kind === 'branch'
+          ? 'Branch'
+          : (LABELS[kind] ?? kind);
+    label.append(box, kindIcon(kind), text);
+    legend.append(label);
+  }
+  legend.append(heading('Author'));
+  for (const [text, icon] of [
+    ['User or unknown: nothing added', kindIcon('insert')],
+    ['AI, known: sparkle corner', kindIcon('run_error', true)],
+    ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
+  ] as const) {
+    const row = document.createElement('div');
+    const span = document.createElement('span');
+    span.textContent = text;
+    row.append(icon, span);
+    legend.append(row);
+  }
+  legendBtn.addEventListener('click', () => {
+    legend.hidden = !legend.hidden;
+    legendBtn.setAttribute('aria-pressed', String(!legend.hidden));
   });
 
   const onMoved = () => {
@@ -893,11 +1032,23 @@ export function createTree(
     followHead();
     invalidate();
   };
-  session.focus.subscribe(invalidate);
+  // A selection made elsewhere (the Changes tab) brings the playhead into view too.
+  let seenSelected = session.focus.get().selected;
+  session.focus.subscribe(f => {
+    if (f.selected !== seenSelected) {
+      seenSelected = f.selected;
+      reveal = true;
+    }
+    invalidate();
+  });
   session.subscribe(onMoved);
 
   return {
     update,
+    setMode(next: VersionMode) {
+      mode = next;
+      update();
+    },
     refresh() {
       draw();
     }

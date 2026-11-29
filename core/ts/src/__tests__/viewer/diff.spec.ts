@@ -1,6 +1,6 @@
 import type { NotebookCell, RebuiltState } from 'blaym-notebook-types';
 import type { ContextEntry } from '../../viewer/context';
-import { diff } from '../../viewer/diff';
+import { diff, rowDiff } from '../../viewer/diff';
 import { baseTick, createBaseCache } from '../../viewer/diffbase';
 
 const cell = (cellId: string, code: string, hash?: string): NotebookCell =>
@@ -52,35 +52,40 @@ describe('viewer diff', () => {
     expect(moved).toHaveLength(1);
   });
 
-  test('the base for "now" is the tip and for "previous" the previous item\'s last tick', async () => {
-    const entry = (tick: number, kind: string): ContextEntry => ({
+  test("an item's before and after give line ops, an added and a deleted cell; the base is the previous entry", async () => {
+    const before = state([
+      cell('a', 'one\ntwo\nthree'),
+      cell('gone', 'old'),
+      cell('z', 'tail')
+    ]);
+    const after = state([
+      cell('a', 'one\nTWO\nthree'),
+      cell('z', 'tail'),
+      cell('new', 'fresh')
+    ]);
+    const r = diff(before, after);
+    expect(r.cells.get('a')?.lines).toEqual([
+      { op: 'keep', text: 'one' },
+      { op: 'del', text: 'two' },
+      { op: 'add', text: 'TWO' },
+      { op: 'keep', text: 'three' }
+    ]);
+    expect(r.cells.get('new')?.added).toBe(true);
+    expect(r.deleted.map(d => [d.cell.cellId, d.index])).toEqual([['gone', 1]]);
+    expect(diff(state([]), after).cells.get('a')?.added).toBe(true);
+
+    const entry = (tick: number): ContextEntry => ({
       tick,
       timeMs: tick,
-      kind,
+      kind: 'edit',
       author: 'person',
       confidence: 'known',
       cellId: null,
       runId: null
     });
-    const entries = [
-      entry(1, 'kernel_restart'),
-      entry(2, 'insert'),
-      entry(3, 'delete'),
-      entry(4, 'kernel_restart')
-    ];
-    const view = {
-      mode: 'lookingBack',
-      tick: 3,
-      lookingBackFromTip: 9
-    } as const;
-    expect(baseTick('now', view, entries, 'grouped')).toBe(9);
-    expect(baseTick('previous', view, entries, 'grouped')).toBe(2);
-    expect(baseTick('previous', { ...view, tick: 1 }, entries, 'grouped')).toBe(
-      undefined
-    );
-    expect(
-      baseTick('now', { ...view, mode: 'following' }, entries, 'grouped')
-    ).toBe(undefined);
+    const entries = [entry(3), entry(5), entry(8)];
+    expect(baseTick(entries, 8)).toBe(5);
+    expect(baseTick(entries, 3)).toBe(undefined);
 
     const asked: number[] = [];
     const cache = createBaseCache(
@@ -96,5 +101,25 @@ describe('viewer diff', () => {
     await cache.load('b', 9);
     expect(asked).toEqual([9]);
     expect(cache.peek('b', 9)).toBeDefined();
+  });
+
+  test('a row diff of an Edit point gives its lines and the + and − counts', () => {
+    const before = state([
+      cell('a', 'x = 1\ny = 2\nz = 3'),
+      cell('b', 'other')
+    ]);
+    const after = state([
+      cell('a', 'x = 1\ny = 20\nz = 3\nw = 4'),
+      cell('b', 'changed')
+    ]);
+    const r = rowDiff(before, after, 'a');
+    expect(r.code).toEqual([
+      { op: 'keep', text: 'x = 1' },
+      { op: 'del', text: 'y = 2' },
+      { op: 'add', text: 'y = 20' },
+      { op: 'keep', text: 'z = 3' },
+      { op: 'add', text: 'w = 4' }
+    ]);
+    expect([r.added, r.removed, r.outputsChanged]).toEqual([2, 1, false]);
   });
 });

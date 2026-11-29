@@ -6,6 +6,7 @@
  */
 import type { HistoryOutline } from 'blaym-notebook-types';
 import type { ContextEntry } from './context';
+import { versions, type VersionMode } from './modes';
 
 /** Text rows are at least this many pixels apart (the renderer turns it into pos with the zoom). */
 export const ROW_GAP = 42;
@@ -42,6 +43,7 @@ export const PRIORITY = [
   'insert',
   'delete',
   'move',
+  'edit_start',
   'type',
   'text_output',
   'snapshot',
@@ -51,7 +53,24 @@ export const PRIORITY = [
   'edit'
 ];
 const RANK = new Map(PRIORITY.map((k, i) => [k, i]));
+/** The Legend key a marker key falls under: a run-starting edit is an edit. */
+export const iconKey = (k: string) => (k === 'edit_start' ? 'edit' : k);
 const rank = (k: string) => RANK.get(k) ?? PRIORITY.indexOf('other');
+
+/** Kinds that never key a point and get no mark; an AI code change is always a badge, key `ai_edit`. */
+export const PLAIN = new Set([
+  'run_started',
+  'chat_reply',
+  'text_output',
+  'snapshot',
+  'kernel_start',
+  'other'
+]);
+
+/** The kinds that are drawn as a badge, and so can be switched off in the Legend. */
+export const DRAWN_KINDS = PRIORITY.filter(
+  k => !PLAIN.has(k) && k !== 'branch_point' && k !== 'edit_start'
+);
 
 const CODE_KINDS = new Set(['edit', 'insert', 'delete', 'move', 'type']);
 const RARE = new Set(PRIORITY.slice(0, 5));
@@ -75,6 +94,8 @@ const NOTABLE = new Set([
 
 export interface TreeMarker {
   tick: number;
+  /** The first tick of the item the marker stands for (the tick itself for one entry). */
+  firstTick: number;
   pos: number;
   lane: number;
   branchId: string;
@@ -83,12 +104,15 @@ export interface TreeMarker {
   key: string;
 }
 
-/** The name shown for a branch: the root branch, which has no parent, reads "main". */
+/** The name shown for a branch: a child shows its name; the root shows its name once renamed (it starts as its id), else "main". */
 export function branchLabel(b: {
+  branchId?: string;
   name: string;
   parentBranchId?: string | null;
 }): string {
-  return b.parentBranchId ? b.name : 'main';
+  return b.parentBranchId || (b.name && b.name !== b.branchId)
+    ? b.name
+    : 'main';
 }
 
 export interface TreeLane {
@@ -119,6 +143,11 @@ export interface TreeLayout {
   laneCount: number;
   /** Number of positions: one per distinct tick. */
   size: number;
+  /** Each branch's own steps, in order: their positions and ticks (every step, whatever the grouping). */
+  steps: Map<string, number[]>;
+  stepTicks: Map<string, number[]>;
+  /** Each branch's whole line of points: its ancestors' points up to each branch point, then its own, oldest first. */
+  lineMarkers: Map<string, TreeMarker[]>;
 }
 
 export interface TreeBin {
@@ -166,7 +195,8 @@ const keyOf = (e: ContextEntry): string =>
 /** Lanes, connectors and markers for every branch that has own entries. */
 export function layoutTree(
   outline: Pick<HistoryOutline, 'branches'>,
-  own: (branchId: string) => ContextEntry[]
+  own: (branchId: string) => ContextEntry[],
+  mode: VersionMode = 'grouped'
 ): TreeLayout {
   const entries = new Map(
     outline.branches.map(b => [b.branchId, own(b.branchId)])
@@ -177,6 +207,8 @@ export function layoutTree(
   const posOf = (t: number) => lowerBound(ticks, t);
 
   const markers: TreeMarker[] = [];
+  const steps = new Map<string, number[]>();
+  const stepTicks = new Map<string, number[]>();
   const lanes: TreeLane[] = [];
   const byId = new Map<string, TreeLane>();
   for (const b of outline.branches) {
@@ -199,21 +231,69 @@ export function layoutTree(
     };
     lanes.push(lane);
     byId.set(b.branchId, lane);
-    es.forEach((entry, i) =>
+    steps.set(
+      b.branchId,
+      es.map(e => posOf(e.tick))
+    );
+    stepTicks.set(
+      b.branchId,
+      es.map(e => e.tick)
+    );
+    const byTick = new Map(es.map(e => [e.tick, e]));
+    const items = versions(es, { mode });
+    items.forEach((item, i) => {
+      const entry = byTick.get(item.lastTick) ?? es[0];
+      let key: string | null = null;
+      for (const e of es) {
+        if (e.tick >= item.firstTick && e.tick <= item.lastTick) {
+          const k = keyOf(e);
+          key = key === null || rank(k) < rank(key) ? k : key;
+        }
+      }
+      const prev = items[i - 1];
+      // A run-starting edit (first after a non-edit point, or after an edit of another cell) ranks with add, remove and move; follow-on edits stay lowest.
+      const starts =
+        key === 'edit' &&
+        (!prev || prev.kind !== 'edit' || prev.cells[0] !== item.cells[0]);
       markers.push({
-        tick: entry.tick,
-        pos: posOf(entry.tick),
+        tick: item.lastTick,
+        firstTick: item.firstTick,
+        pos: posOf(item.lastTick),
         lane: 0,
         branchId: b.branchId,
         entry,
-        key: i === 0 && b.parentBranchId ? 'branch' : keyOf(entry)
-      })
-    );
+        key:
+          i === 0 && b.parentBranchId
+            ? 'branch'
+            : starts
+              ? 'edit_start'
+              : (key ?? entry.kind)
+      });
+    });
   }
   lanes.sort((a, b) => a.firstPos - b.firstPos);
   markers.sort((a, b) => a.pos - b.pos);
 
-  // The root keeps lane 0; a child takes the free lane nearest its parent's, and a lane is free after its branch's last entry.
+  const lineMarkers = new Map<string, TreeMarker[]>();
+  const lineOf = (id: string, seen = new Set<string>()): TreeMarker[] => {
+    const known = lineMarkers.get(id);
+    if (known || seen.has(id)) {
+      return known ?? [];
+    }
+    seen.add(id);
+    const b = outline.branches.find(x => x.branchId === id);
+    const own = markers.filter(m => m.branchId === id);
+    const up =
+      b?.parentBranchId && b.parentTick != null
+        ? lineOf(b.parentBranchId, seen).filter(m => m.tick <= b.parentTick!)
+        : [];
+    const line = [...up, ...own];
+    lineMarkers.set(id, line);
+    return line;
+  };
+  outline.branches.forEach(b => lineOf(b.branchId));
+
+  // The root keeps lane 0; a child takes the free lane nearest its parent's (never the parent's own), and a lane is free after its branch's last entry.
   const laneEnd: number[] = [];
   for (const l of lanes) {
     const parent = l.parentBranchId ? byId.get(l.parentBranchId) : undefined;
@@ -223,7 +303,11 @@ export function layoutTree(
       let best = -1;
       let bestScore = Infinity;
       for (let i = 0; i <= laneEnd.length; i++) {
-        if (i < laneEnd.length && laneEnd[i] >= l.firstPos) {
+        // A child never takes its parent's own lane, so a fork always shows as a fork.
+        if (
+          i === parent.lane ||
+          (i < laneEnd.length && laneEnd[i] >= l.firstPos)
+        ) {
           continue;
         }
         const score =
@@ -275,7 +359,10 @@ export function layoutTree(
     lanes,
     connectors,
     laneCount: laneEnd.length,
-    size: ticks.length
+    size: ticks.length,
+    steps,
+    stepTicks,
+    lineMarkers
   };
 }
 
@@ -397,4 +484,123 @@ export function rowsAt(
     }
   }
   return rows.sort((a, b) => a.marker.pos - b.marker.pos);
+}
+
+/** The geometry `pickTarget` needs, in pixels along the content (`px` maps a pos to it). */
+export interface PickGeometry {
+  labelX: number;
+  laneX(lane: number): number;
+  px(pos: number): number;
+  /** How near a pointer must be to a badge, in pixels. */
+  reach: number;
+  /** The drawn text rows and sticky branch names, with their y. */
+  rows: [TreeRow, number][];
+  stickies: [string, number][];
+  bins: TreeBin[];
+}
+
+export type PickTarget =
+  | { kind: 'row'; marker: TreeMarker }
+  | { kind: 'marker'; marker: TreeMarker }
+  | { kind: 'branch'; branchId: string }
+  | { kind: 'scrub'; branchId: string };
+
+/** The curve's samples from (x0, y0) to (x1, y1), as the renderer's bump curve (control points at the middle along y). */
+function curvePoints(x0: number, y0: number, x1: number, y1: number) {
+  const ym = (y0 + y1) / 2;
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= 16; i++) {
+    const s = i / 16;
+    const u = 1 - s;
+    pts.push([
+      x0 * (u * u * u + 3 * u * u * s) + x1 * (3 * u * s * s + s * s * s),
+      y0 * u * u * u + ym * 3 * u * u * s + ym * 3 * u * s * s + y1 * s * s * s
+    ]);
+  }
+  return pts;
+}
+
+/**
+ * What a press at (x, y) means, as the prototype: a text row (jump and drag), a
+ * drawn badge (jump), a lane, connector or branch name (select that branch), else
+ * a scrub on the lane under the pointer, or on the viewed branch.
+ */
+export function pickTarget(
+  layout: TreeLayout,
+  g: PickGeometry,
+  x: number,
+  y: number,
+  viewedBranchId: string,
+  hidden: ReadonlySet<string>
+): PickTarget {
+  if (x >= g.labelX - 6) {
+    for (const [r, ry] of g.rows) {
+      if (Math.abs(ry - y) <= 12) {
+        return { kind: 'row', marker: r.marker };
+      }
+    }
+    for (const [branchId, sy] of g.stickies) {
+      if (Math.abs(sy - y) <= 8) {
+        return { kind: 'branch', branchId };
+      }
+    }
+    return { kind: 'scrub', branchId: viewedBranchId };
+  }
+  let best: TreeMarker | null = null;
+  let bestD = g.reach;
+  for (const b of g.bins) {
+    const m = b.topMarker;
+    if (!m || PLAIN.has(m.key) || hidden.has(iconKey(m.key))) {
+      continue;
+    }
+    const d = Math.hypot(g.laneX(m.lane) - x, g.px(m.pos) - y);
+    if (d <= bestD) {
+      best = m;
+      bestD = d;
+    }
+  }
+  if (best) {
+    return { kind: 'marker', marker: best };
+  }
+  const WIDTH = 3;
+  let line: { branchId: string; d: number } | null = null;
+  const near = (branchId: string, d: number) => {
+    if (d <= WIDTH + 3 && (!line || d < line.d)) {
+      line = { branchId, d };
+    }
+  };
+  for (const l of layout.lanes) {
+    const top = g.px(l.lastPos);
+    const bottom = g.px(l.firstPos);
+    if (y >= top - WIDTH && y <= bottom + WIDTH) {
+      near(l.branchId, Math.abs(g.laneX(l.lane) - x));
+    }
+  }
+  for (const c of layout.connectors) {
+    const y0 = g.px(c.fromPos);
+    const pts = curvePoints(
+      g.laneX(c.fromLane),
+      y0,
+      g.laneX(c.toLane),
+      connectorEnd(y0, g.px(c.toPos))
+    );
+    near(
+      c.branchId,
+      Math.min(...pts.map(([px, py]) => Math.hypot(px - x, py - y)))
+    );
+  }
+  if (line) {
+    return {
+      kind: 'branch',
+      branchId: (line as { branchId: string }).branchId
+    };
+  }
+  const gap = g.laneX(1) - g.laneX(0);
+  const under = layout.lanes.find(
+    l =>
+      Math.abs(g.laneX(l.lane) - x) <= gap / 2 &&
+      y >= g.px(l.lastPos) &&
+      y <= g.px(l.firstPos)
+  );
+  return { kind: 'scrub', branchId: under?.branchId ?? viewedBranchId };
 }

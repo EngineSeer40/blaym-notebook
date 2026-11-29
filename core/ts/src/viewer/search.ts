@@ -10,6 +10,7 @@ import type { ContextEntry } from './context';
 import type { Session } from './session';
 import type { Timelines } from './timelines';
 import { renderIcon } from './icons';
+import { branchLabel } from './treelayout';
 import { ROW_HEIGHT, formatTime } from './versions';
 
 export const SEARCH_PAUSE_MS = 250;
@@ -109,14 +110,9 @@ export function createSearch(
     inner.replaceChildren(p);
   };
 
-  // A branch without a name of its own (the root's name is its id) shows "main" or a short id.
   const branchName = (id: string): string => {
     const b = o.timelines.branches().find(x => x.branchId === id);
-    return b?.name && b.name !== id
-      ? b.name
-      : b && !b.parentBranchId
-        ? 'main'
-        : id.slice(0, 8);
+    return b ? branchLabel(b) : id.slice(0, 8);
   };
 
   const entryOf = (branchId: string, tick: number) =>
@@ -142,16 +138,16 @@ export function createSearch(
     inner.style.setProperty('height', `${rows.length * ROW_HEIGHT}px`);
     inner.replaceChildren(
       ...rows.map((r, i) => {
-        const row = el('bv-version');
+        const row = el('bv-version bv-hit');
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', 'false');
         row.style.setProperty('top', `${i * ROW_HEIGHT}px`);
         row.style.setProperty('height', `${ROW_HEIGHT}px`);
-        const text = el('bv-version-text');
+        const text = el('bv-hit-text');
         text.append(
-          el('bv-version-summary', r.snippet),
+          el('bv-hit-summary', r.snippet),
           el(
-            'bv-version-time',
+            'bv-hit-meta',
             [
               HIT_LABEL[r.kind],
               r.timeMs === null ? null : formatTime(r.timeMs),
@@ -161,7 +157,9 @@ export function createSearch(
               .join(' · ')
           )
         );
-        row.append(renderIcon(HIT_ICON[r.kind], null, null, 22), text);
+        const iconBox = el('bv-hit-icon');
+        iconBox.append(renderIcon(HIT_ICON[r.kind], null, null, 22));
+        row.append(iconBox, text);
         row.addEventListener('click', () => choose(r));
         return row;
       })

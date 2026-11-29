@@ -11,13 +11,13 @@ import { createBaseCache } from './diffbase';
 import { createGhost } from './ghost';
 import { createOutputRenderer, createQuickOutputRenderer } from './outputs';
 import { createFrames, createSizeMemory } from './frames';
-import { renderContext } from './context';
 import { createTimelines } from './timelines';
-import { branchLabel } from './treelayout';
 import { createSession } from './session';
 import { createChanges } from './changes';
+import type { VersionMode } from './modes';
 import { createTree } from './tree';
 import { createSearch } from './search';
+import { createBranchControl } from './branches';
 import { cellName } from './cellname';
 import { renderConversation } from './conversation';
 import { createShell } from './shell';
@@ -25,7 +25,7 @@ import type { PanelView, ShellStatus } from './shell';
 import { startTheme } from './theme';
 
 /** The address fragment: `#explorationId=..&mode=direct|host&base=..&branch=..&orientation=..`,
- * and optionally `versions=every|sessions` (the version list's mode), `view=changes` and `panel=collapsed|open` (the side panel), `search=` (open with a query typed), `tick=` (open looking back at that tick) and `select=` (select the timeline entry at that tick). */
+ * and optionally `versions=grouped|sessions` (the version list's mode), `view=changes` and `panel=collapsed|open` (the side panel), `search=` (open with a query typed), `branches=open` (the branch dropdown open), `tick=` (open looking back at that tick) and `select=` (select the timeline entry at that tick). */
 function readFragment(): URLSearchParams {
   return new URLSearchParams(window.location.hash.replace(/^#/, ''));
 }
@@ -61,7 +61,13 @@ const session = createSession({
 
 /** The remembered side panel choices; the webview may block local storage, so every use is guarded. */
 const STORE_KEY = 'blaym-panel';
-function recall(): { view?: string; collapsed?: boolean; follow?: boolean } {
+function recall(): {
+  view?: string;
+  collapsed?: boolean;
+  grouping?: string;
+  hidden?: string[];
+  diff?: boolean;
+} {
   try {
     return JSON.parse(window.localStorage.getItem(STORE_KEY) ?? '{}');
   } catch {
@@ -83,11 +89,21 @@ const app = document.getElementById('app');
 if (app) {
   const shell = createShell(app);
   const timelines = createTimelines({ client, explorationId, session });
+  const isMode = (v: unknown): v is VersionMode =>
+    v === 'grouped' || v === 'sessions';
   const versionsParam = params.get('versions');
-  const versionMode =
-    versionsParam === 'every' || versionsParam === 'sessions'
-      ? versionsParam
+  const versionMode: VersionMode = isMode(versionsParam)
+    ? versionsParam
+    : isMode(recall().grouping)
+      ? (recall().grouping as VersionMode)
       : 'grouped';
+  shell.setGrouping(versionMode);
+  shell.onGroupingChange(mode => {
+    remember({ grouping: mode });
+    shell.setGrouping(mode);
+    changesList.setMode(mode);
+    treeView.setMode(mode);
+  });
   // Cells are named by their place and first line, from the state on show when it has them.
   const nameCell = (cellId: string, entryIndex?: number | null): string => {
     const result = session.view().shown?.result;
@@ -97,15 +113,42 @@ if (app) {
       ? cellName(cells[at].code, at)
       : cellName(undefined, entryIndex);
   };
+  // One base cache and one output renderer serve the ghost book and the change rows.
+  const baseCache = createBaseCache(client, explorationId);
+  const sizes = createSizeMemory();
+  const renderOutput = createOutputRenderer({
+    fetchBlob: contentHash => client.blob({ explorationId, contentHash }),
+    sizes
+  });
+  // "diff in notebook": the ghost book draws the selected point's diff only when on.
+  let diffInNotebook = !!recall().diff;
+  shell.setDiffInNotebook(diffInNotebook);
+  shell.onDiffInNotebookChange(on => {
+    diffInNotebook = on;
+    remember({ diff: on });
+    shell.setDiffInNotebook(on);
+    ghostRefresh();
+  });
   const changesList = createChanges(
     shell.changes,
     session,
     versionMode,
-    nameCell
+    nameCell,
+    {
+      cache: baseCache,
+      render: renderOutput,
+      showInNotebook: () => {
+        if (!diffInNotebook) {
+          diffInNotebook = true;
+          remember({ diff: true });
+          shell.setDiffInNotebook(true);
+        }
+        ghostShow();
+      }
+    }
   );
   // `frames=moving` (harness) holds the moving state; `pace` and `lag` tune the typing.
   const frames = createFrames({ hold: params.get('frames') === 'moving' });
-  const sizes = createSizeMemory();
   const scrollParam = params.get('tscroll');
   const treeView = createTree(shell.tree, session, timelines, nameCell, {
     zoom: Number(params.get('zoom')) || undefined,
@@ -115,10 +158,12 @@ if (app) {
         : scrollParam
           ? Number(scrollParam)
           : undefined,
-    follow: params.get('follow') === '0' ? false : recall().follow !== false,
-    onFollowChange: follow => remember({ follow }),
+    legend: params.get('legend') === 'open',
+    hidden: recall().hidden,
+    onHiddenChange: hidden => remember({ hidden }),
     frames
   });
+  treeView.setMode(versionMode);
   // The view: anything unknown, a remembered `list` included, falls back to changes.
   const isView = (v: unknown): v is PanelView =>
     v === 'changes' || v === 'tree';
@@ -126,13 +171,18 @@ if (app) {
   let before: PanelView = 'changes';
   let searching = false;
   const wantView = params.get('view') ?? recall().view;
+  let panelView: PanelView = 'changes';
+  let ghostRefresh: () => void = () => undefined;
+  let ghostShow: () => void = () => undefined;
   const showView = (view: PanelView) => {
     if (view !== 'search') {
       before = view;
     }
+    panelView = view;
     shell.setView(view);
     changesList.refresh();
     treeView.refresh();
+    ghostRefresh();
   };
   shell.onViewChange(view => {
     remember({ view });
@@ -154,6 +204,14 @@ if (app) {
       showView(active ? 'search' : before);
     }
   };
+  createBranchControl(
+    shell.branches,
+    session,
+    timelines,
+    client,
+    explorationId,
+    params.get('branches') === 'open'
+  );
   shell.onSearch(onSearch);
   shell.onCollapseChange(collapsed => {
     remember({ collapsed });
@@ -175,35 +233,21 @@ if (app) {
     shell.ghost,
     session,
     channel?.live,
-    createOutputRenderer({
-      fetchBlob: contentHash => client.blob({ explorationId, contentHash }),
-      sizes
-    }),
-    { cache: createBaseCache(client, explorationId), mode: versionMode },
+    renderOutput,
+    {
+      cache: baseCache,
+      active: () => panelView === 'changes' && diffInNotebook
+    },
     {
       frames,
       output: createQuickOutputRenderer(sizes),
       pace: Number(params.get('pace')) || undefined,
       lagMs: Number(params.get('lag')) || undefined
-    }
+    },
+    nameCell
   );
-  // The diff is against now unless the page says otherwise (`diff=previous|none`).
-  const wantDiff = params.get('diff');
-  session.focus.showDiff(
-    wantDiff === 'previous' || wantDiff === 'none' ? wantDiff : 'now'
-  );
-  shell.onDiffChange(choice => session.focus.showDiff(choice));
-  const showDiffSwitch = () =>
-    shell.setDiff(
-      (['now', 'previous'] as const).find(
-        c => c === session.focus.get().diffBase
-      ) ?? 'none',
-      session.view().mode === 'lookingBack'
-    );
-  session.focus.subscribe(showDiffSwitch);
-  session.subscribe(showDiffSwitch);
-  showDiffSwitch();
-  let asked = 0;
+  ghostRefresh = ghost.refresh;
+  ghostShow = ghost.show;
 
   // `disconnected` wins over `catching up`, which wins over `ghost view` and `live`.
   const statusOf = (view: ReturnType<typeof session.view>): ShellStatus =>
@@ -215,13 +259,17 @@ if (app) {
           ? 'ghost'
           : 'live';
   let namedFrom: unknown;
+  let chatDrawn = false;
+  let drawnChat: unknown;
   const renderView = () => {
     const view = session.view();
     const result = view.shown?.result;
-    renderConversation(
-      shell.conversation,
-      result?.status === 'ok' ? result.state.chat : undefined
-    );
+    const chat = result?.status === 'ok' ? result.state.chat : undefined;
+    if (!chatDrawn || chat !== drawnChat) {
+      chatDrawn = true;
+      drawnChat = chat;
+      renderConversation(shell.conversation, chat);
+    }
     if (result !== namedFrom) {
       namedFrom = result;
       changesList.setEntries(timelines.viewed());
@@ -239,24 +287,14 @@ if (app) {
       shell.setNotebook(result.state.notebook.path);
     }
   };
-  // The switch line: switching, a problem to dismiss, or the way back to the branch left.
+  // The switch line: switching, or a problem to dismiss. The way back is the branch dropdown.
   const renderSwitch = () => {
     const problem = session.problem();
-    const back = session.previousBranchId();
-    const meta = timelines.branches().find(b => b.branchId === back);
     shell.setSwitch({
       busy: session.switching(),
       problem: problem
         ? { text: problem, onDismiss: () => session.dismissProblem() }
-        : undefined,
-      back:
-        back && meta
-          ? {
-              label: `back to ${branchLabel(meta)}`,
-              note: 'Variables are not restored: the kernel was restarted.',
-              onClick: () => session.switchTo(back)
-            }
-          : undefined
+        : undefined
     });
   };
   session.subscribe(renderView);
@@ -264,42 +302,6 @@ if (app) {
   renderView();
   renderSwitch();
   shell.onRecordHere(watchRecorder(line => shell.setRecorder(line)));
-
-  // Details of the selected moment: its index entry and the state at its tick.
-  const showSelected = () => {
-    const selected = session.focus.get().selected;
-    const entry = selected
-      ? timelines.viewed().find(e => e.tick === selected.firstTick)
-      : undefined;
-    const mine = ++asked;
-    renderContext(shell.context, entry ?? null);
-    if (!entry) {
-      return;
-    }
-    const branchId = session.view().branchId;
-    // The event's link to a chat turn (S7 writes them); none today.
-    const turn = client
-      .eventsBetween({
-        explorationId,
-        branchId,
-        fromTick: entry.tick,
-        toTick: entry.tick
-      })
-      .then(r => r.events[0]?.links?.chatTurnId ?? null)
-      .catch(() => null);
-    Promise.all([
-      client.state({ explorationId, branchId, tick: entry.tick }),
-      turn
-    ])
-      .then(([result, chatTurnId]) => {
-        if (mine === asked && result.status === 'ok') {
-          renderContext(shell.context, entry, result.state, chatTurnId);
-        }
-      })
-      .catch(() => undefined);
-  };
-  session.focus.subscribe(showSelected);
-  showSelected();
 
   const showEntries = () => {
     const entries = timelines.viewed();

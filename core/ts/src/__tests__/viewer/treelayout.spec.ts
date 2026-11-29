@@ -4,6 +4,7 @@ import {
   binsAt,
   connectorEnd,
   layoutTree,
+  pickTarget,
   rowsAt
 } from '../../viewer/treelayout';
 
@@ -13,12 +14,13 @@ const entry = (
   author: ContextEntry['author'] = 'person'
 ): ContextEntry => ({
   tick,
-  timeMs: tick * 1000,
+  timeMs: tick * 10000,
   kind,
   author,
   confidence: author === 'ai' ? 'known' : null,
   cellId: 'c1',
-  runId: null
+  // An output with no run folds into the point before it, so a chart gets a run of its own.
+  runId: kind === 'chart' ? `r${tick}` : null
 });
 
 const range = (a: number, b: number) =>
@@ -104,5 +106,70 @@ describe('tree layout', () => {
     const badges = binsAt(split, 1).filter(b => b.top === 'chart');
     expect(badges).toHaveLength(1);
     expect(badges[0].kinds.chart).toBe(2);
+  });
+});
+
+describe('tree grouping', () => {
+  it('puts one marker per item at its last tick with the most notable key', () => {
+    const es = [
+      entry(1),
+      entry(2),
+      entry(3, 'run_started'),
+      entry(4, 'run_error'),
+      entry(5),
+      entry(6, 'chart'),
+      entry(7)
+    ];
+    const o = {
+      branches: [{ branchId: 'x', name: 'x', ownTicks: es.map(e => e.tick) }]
+    } as unknown as HistoryOutline;
+    const own = () => es;
+    const t = layoutTree(o, own, 'grouped');
+    expect(t.size).toBe(7);
+    expect(t.steps.get('x')).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(t.markers.length).toBeLessThan(es.length);
+    // Each marker sits at its item's last tick; the error beats the run, the chart beats the edits.
+    const keys = t.markers.map(m => [m.tick, m.key]);
+    expect(keys).toContainEqual([4, 'run_error']);
+    expect(t.markers.every(m => m.firstTick <= m.tick)).toBe(true);
+  });
+});
+
+describe('tree pointer targets', () => {
+  it('picks a badge, a lane, a scrub lane or the viewed branch, and skips hidden kinds', () => {
+    const t = layoutTree(outline, id => data[id]);
+    const px = (pos: number) => 1000 - pos * 10;
+    const laneX = (lane: number) => 26 + lane * 32;
+    const geometry = {
+      labelX: 120,
+      laneX,
+      px,
+      reach: 12,
+      rows: [],
+      stickies: [],
+      bins: binsAt(t, 0.01)
+    };
+    const err = t.markers.find(m => m.key === 'run_error')!;
+    const at = (x: number, y: number, hidden: string[] = []) =>
+      pickTarget(t, geometry, x, y, 'b', new Set(hidden));
+    const ex = laneX(err.lane);
+    expect(at(ex + 2, px(err.pos))).toMatchObject({
+      kind: 'marker',
+      marker: { key: 'run_error' }
+    });
+    // Edits are drawn now: hide them to reach the lines between the badges.
+    const bare = ['edit'];
+    expect(at(laneX(0), px(10), bare)).toEqual({
+      kind: 'branch',
+      branchId: 'main'
+    });
+    expect(at(laneX(1) + 10, px(31), bare)).toEqual({
+      kind: 'scrub',
+      branchId: 'a'
+    });
+    expect(at(300, px(10), bare)).toEqual({ kind: 'scrub', branchId: 'b' });
+    expect(
+      at(ex + 2, px(err.pos), ['run_error', 'chart', 'edit']).kind
+    ).not.toBe('marker');
   });
 });

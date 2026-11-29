@@ -14,7 +14,7 @@ const e = (kind: string, over: Partial<ContextEntry> = {}): ContextEntry => ({
 });
 
 describe('viewer version modes', () => {
-  test('grouped merges edits of one cell, shows a run, an edge and an unknown kind as one item each; every step lists all', () => {
+  test('grouped merges edits of one cell, shows a run, an edge and an unknown kind as one item each', () => {
     const index = [
       e('edit', { cellId: 'c2' }),
       e('edit', { cellId: 'c2' }),
@@ -43,7 +43,44 @@ describe('viewer version modes', () => {
       lastTick: index[5].tick,
       kind: 'run_ok'
     });
-    expect(versions(index, { mode: 'every' })).toHaveLength(index.length);
+  });
+
+  test('grouped points split an edit on a pause, an author or another cell, and hidden kinds make no item', () => {
+    const at = (kind: string, sec: number, over: Partial<ContextEntry> = {}) =>
+      e(kind, { timeMs: 1763002106727 + sec * 1000, ...over });
+    const index = [
+      at('snapshot', 0),
+      at('edit', 1, { cellId: 'a' }),
+      at('edit', 3, { cellId: 'a' }),
+      at('edit', 8, { cellId: 'a' }), // pause over EDIT_PAUSE_MS
+      at('edit', 9, { cellId: 'a', author: 'ai' }), // author
+      at('edit', 10, { cellId: 'b', author: 'ai' }), // other cell
+      at('edit', 11, { cellId: 'a', author: 'ai' }), // another cell between
+      at('run_started', 12, { cellId: 'a', runId: 'r1', author: 'ai' }),
+      at('chart', 13, { runId: 'r1' }),
+      at('run_ok', 14, { cellId: 'a', runId: 'r1', author: 'ai' }),
+      at('other', 15),
+      at('run_started', 16, { cellId: 'a', runId: 'r2' }),
+      at('text_output', 17),
+      at('edit', 20, { cellId: 'a', author: 'ai' }),
+      at('text_output', 21, { author: 'blaym' }), // a lone output keeps the edit's author
+      at('edit', 22, { cellId: 'a', author: 'ai' }),
+      at('edit', 30, { cellId: 'a', author: 'person' }),
+      at('edit', 31, { cellId: 'a', author: 'unknown' }),
+      at('edit', 32, { cellId: 'a', author: 'person' })
+    ];
+    const items = versions(index, { mode: 'grouped' });
+    expect(items.map(i => [i.kind, i.firstTick, i.lastTick])).toEqual([
+      ['edit', index[1].tick, index[2].tick],
+      ['edit', index[3].tick, index[3].tick],
+      ['edit', index[4].tick, index[4].tick],
+      ['edit', index[5].tick, index[5].tick],
+      ['edit', index[6].tick, index[6].tick],
+      ['run_ok', index[7].tick, index[9].tick],
+      ['edit', index[13].tick, index[15].tick],
+      ['edit', index[16].tick, index[18].tick]
+    ]);
+    expect(items[items.length - 1].author).toBe('person');
   });
 
   test('appendEntries appends in order, ignores held ticks, allows other branches ticks between and signals a contradiction', () => {
@@ -88,6 +125,7 @@ describe('viewer version modes', () => {
       'session · 11-13 02:00 to 02:05 · 1 edit, 1 run, 1 chart, 1 AI change'
     );
     expect(items[0].marks.map(m => m.tone)).toEqual(['added', 'changed']);
-    expect(versions(index, { mode: 'sessions' })).toHaveLength(5);
+    // versions() drops the quiet gap (an edit follows, nothing from outside), so one split less.
+    expect(versions(index, { mode: 'sessions' })).toHaveLength(4);
   });
 });

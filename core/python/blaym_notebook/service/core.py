@@ -74,6 +74,10 @@ from blaym_notebook_types import (
     RebuildMissingEvents,
     RebuildOk,
     RecorderEvent,
+    RenameBranchOk,
+    RenameBranchRefused,
+    RenameBranchRequest,
+    RenameBranchResponse,
     SetActiveBranchOk,
     SetActiveBranchRefused,
     SetActiveBranchRequest,
@@ -157,6 +161,7 @@ class _Exp:
         self.tip_tick = 0
         self.rlock = threading.Lock()  # the small rebuilder lock: rebuilder, committed, last_tick, tip_tick, branches, active
         self.committed: list = []  # every committed event, as given to the rebuilder (copied for heavy reads)
+        self.names: dict[str, str] = {}  # renamed branches (latest name), laid over outlines
         self.outline_cache: tuple[int, Any] | None = None  # (len(committed), OutlineResult)
         self.revisions = RevisionIndex()
         self.ilock = threading.Lock()  # guards `revisions`
@@ -330,7 +335,18 @@ class Service:
             return None
         with exp.rlock:
             committed = list(exp.committed)
-        return self._outline_of(exp, committed).outline
+        return self._named(exp, self._outline_of(exp, committed).outline)
+
+    @staticmethod
+    def _named(exp: _Exp, outline):
+        """The outline with renamed branches shown under their latest name."""
+        with exp.rlock:
+            names = dict(exp.names)
+        if outline is None or not names:
+            return outline
+        return outline.model_copy(update={"branches": [
+            b.model_copy(update={"name": names[b.branchId]}) if b.branchId in names else b
+            for b in outline.branches]})
 
     # -- search -------------------------------------------------------------------
 
@@ -400,6 +416,7 @@ class Service:
                 exp.last_tick[ev.branchId] = ev.tick
             exp.tip_tick = self._events.tip_tick(exploration_id)
             exp.branches = {b.branch_id: b for b in self._events.branches(exploration_id)}
+            exp.names = self._events.branch_names(exploration_id)
             for branch in exp.branches:
                 self._replay_revisions(exp, branch)
             self._exps[exploration_id] = exp
@@ -732,6 +749,25 @@ class Service:
                 exp.active = request.branchId
             return SetActiveBranchResponse(SetActiveBranchOk(status="ok", branchId=request.branchId))
 
+    def rename_branch(self, credential: Any, request: RenameBranchRequest) -> RenameBranchResponse:
+        """Give a branch a new name, kept beside the history (an appended row, not an event)."""
+        if not self._auth.check(credential):
+            return RenameBranchResponse(RenameBranchRefused(
+                status="refused", reason="unauthorized", detail="the sign-in check failed"))
+        with self._lock_for(request.explorationId):
+            exp = self._exp(request.explorationId)
+            if exp is None or request.branchId not in exp.branches:
+                return RenameBranchResponse(RenameBranchRefused(
+                    status="refused", reason="unknown_branch", detail="this history has no such branch"))
+            name = request.name.strip()
+            if not 1 <= len(name) <= 80:
+                return RenameBranchResponse(RenameBranchRefused(
+                    status="refused", reason="invalid_name", detail="a branch name is 1 to 80 characters"))
+            self._events.rename_branch(request.explorationId, request.branchId, name)
+            with exp.rlock:
+                exp.names[request.branchId] = name
+            return RenameBranchResponse(RenameBranchOk(status="ok", branchId=request.branchId, name=name))
+
     def events_since(self, credential: Any, request: EventsSinceRequest) -> EventsSinceResponse:
         """Events on the line of a branch after `afterTick`, in tick order, with the current
         outline. Raises `UnknownHistory` for an unknown history or branch."""
@@ -744,7 +780,7 @@ class Service:
                 raise UnknownHistory("this history or branch does not exist")
             line = exp.rebuilder.line_events(request.branchId)
             committed = list(exp.committed)
-        outline = self._outline_of(exp, committed).outline
+        outline = self._named(exp, self._outline_of(exp, committed).outline)
         if line is None or outline is None:
             raise UnknownHistory("this branch cannot be read")
         events = [BlaymEvent(root=ev) for ev in line if ev.tick > request.afterTick]

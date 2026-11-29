@@ -7,6 +7,7 @@
  * Recorded code is never run and no history text is `innerHTML`'d.
  */
 import type { OutputItem } from 'blaym-notebook-types';
+import { crossfade, spinAfter } from './crossfade';
 import { renderOutputText } from './ghost';
 import type { OutputRenderer } from './ghost';
 import { renderIcon } from './icons';
@@ -135,43 +136,57 @@ export function createOutputRenderer(
   options: OutputRendererOptions
 ): OutputRenderer {
   const cache = new Map<string, Promise<Bundle | null>>();
-  const urls = new Map<HTMLImageElement, string>();
-  let watcher: MutationObserver | undefined;
+  // The blob URLs of the images drawn into each mount, revoked on release.
+  const urls = new Map<HTMLElement, string[]>();
+  const released = new WeakSet<HTMLElement>();
   let viewer: IntersectionObserver | undefined;
   const waiting = new Map<Element, () => void>();
 
-  // A blob URL lives as long as its `<img>` is in the page.
-  function track(img: HTMLImageElement, url: string): void {
-    urls.set(img, url);
-    watcher ??= new MutationObserver(() => {
-      for (const [el, u] of urls) {
-        if (!el.isConnected) {
-          URL.revokeObjectURL(u);
-          urls.delete(el);
-        }
-      }
-    });
-    watcher.observe(document.body, { childList: true, subtree: true });
+  // Settles when a mount's content has loaded; resolved too when the mount is released.
+  const settle = new Map<HTMLElement, () => void>();
+  const readiness = new WeakMap<HTMLElement, Promise<void>>();
+
+  function revoke(mount: HTMLElement): void {
+    revokeUrls(urls.get(mount));
+    urls.delete(mount);
   }
 
-  function image(blob: Blob, label: string): HTMLImageElement {
+  function revokeUrls(list: string[] | undefined): void {
+    for (const u of list ?? []) {
+      URL.revokeObjectURL(u);
+    }
+  }
+
+  function image(
+    blob: Blob,
+    label: string,
+    mount: HTMLElement
+  ): HTMLImageElement {
     const img = document.createElement('img');
     img.className = 'bv-out-img';
     img.alt = label;
     const url = URL.createObjectURL(blob);
-    track(img, url);
+    urls.set(mount, [...(urls.get(mount) ?? []), url]);
     img.src = url;
     return img;
   }
 
   /** The element for a loaded bundle, or null to keep the preview. */
-  function draw(item: OutputItem, data: Bundle): HTMLElement | null {
+  function draw(
+    item: OutputItem,
+    data: Bundle,
+    mount: HTMLElement
+  ): HTMLElement | null {
     const title = item.searchText || undefined;
     for (const mime of IMAGES) {
       const v = textOf(data[mime]);
       if (v !== undefined) {
         try {
-          return image(new Blob([bytesOf(v)], { type: mime }), title ?? mime);
+          return image(
+            new Blob([bytesOf(v)], { type: mime }),
+            title ?? mime,
+            mount
+          );
         } catch {
           return placeholder(mime, title, 'chart');
         }
@@ -179,7 +194,7 @@ export function createOutputRenderer(
     }
     const svg = textOf(data[SVG]);
     if (svg !== undefined) {
-      return image(new Blob([svg], { type: SVG }), title ?? 'chart');
+      return image(new Blob([svg], { type: SVG }), title ?? 'chart', mount);
     }
     const plain = textOf(data[PLAIN]);
     const html = textOf(data[HTML]);
@@ -219,20 +234,60 @@ export function createOutputRenderer(
     if (data === null) {
       // A cut or missing blob: the preview stays, and the user is told.
       cache.delete(item.contentHash);
+      if (released.has(mount)) {
+        return;
+      }
+      if (mount.querySelector('.bv-out-quick')) {
+        // A held placeholder gives way to the preview.
+        mount.replaceChildren();
+        renderOutputText(item, mount);
+      }
       if (!item.truncated) {
         mount.append(div('bv-truncated', 'full content unavailable'));
       }
       return;
     }
-    const shown = draw(item, data);
-    if (shown) {
-      mount.replaceChildren(shown);
-      if (shown instanceof HTMLImageElement && !shown.complete) {
-        shown.addEventListener('load', () => measure(item, mount));
-      } else {
-        measure(item, mount);
+    if (released.has(mount)) {
+      return;
+    }
+    // The old picture keeps its blob URL until the new one has taken its place.
+    const before = urls.get(mount);
+    urls.delete(mount);
+    const shown = draw(item, data, mount);
+    if (shown instanceof HTMLImageElement) {
+      // Decoded off screen: the old content stays until the new one can be drawn at once.
+      const stopSpin = spinAfter(mount);
+      try {
+        await shown.decode();
+      } catch {
+        // A picture that cannot be decoded is shown as the browser draws it.
+      }
+      stopSpin();
+      if (released.has(mount)) {
+        revokeUrls(before);
+        return;
       }
     }
+    if (shown) {
+      const olds = Array.from(mount.children);
+      if (olds.length > 0) {
+        mount.append(shown);
+        await crossfade(mount, olds, shown, Promise.resolve());
+      } else {
+        mount.replaceChildren(shown);
+      }
+      revokeUrls(before);
+      measure(item, mount);
+    } else {
+      revokeUrls(before);
+    }
+  }
+
+  function fadeIn(els: Element[]): void {
+    els.forEach(e => e.classList.add('bv-out-fade'));
+    window.requestAnimationFrame(() =>
+      els.forEach(e => e.classList.add('bv-in'))
+    );
   }
 
   function measure(item: OutputItem, mount: HTMLElement): void {
@@ -258,23 +313,48 @@ export function createOutputRenderer(
     viewer.observe(mount);
   }
 
-  return (item, mount) => {
-    renderOutputText(item, mount);
+  const render: OutputRenderer = (item, mount) => {
+    // A mount that holds a quick placeholder keeps its size until the content is in.
+    const held = mount.querySelector('.bv-out-quick') !== null;
     const inline =
       item.outputType === 'stream' ||
       item.outputType === 'error' ||
       (item.preview !== '' && item.mimeTypes.every(m => m === PLAIN));
+    released.delete(mount);
+    readiness.set(
+      mount,
+      inline
+        ? Promise.resolve()
+        : new Promise<void>(done => settle.set(mount, done))
+    );
+    if (!held || inline) {
+      mount.replaceChildren();
+      renderOutputText(item, mount);
+      if (held) {
+        fadeIn(Array.from(mount.children));
+      }
+    }
     if (inline) {
       window.requestAnimationFrame(() => measure(item, mount));
     } else {
       // Until the content has loaded the box keeps the height last drawn for it.
       const known = options.sizes?.known(item.contentHash);
-      if (known) {
+      if (known && !held) {
         mount.style.setProperty('min-height', `${known}px`);
       }
       whenVisible(mount, () => {
-        void fill(item, mount);
+        void fill(item, mount).finally(() => settle.get(mount)?.());
       });
     }
   };
+  render.release = mount => {
+    released.add(mount);
+    waiting.delete(mount);
+    viewer?.unobserve(mount);
+    settle.get(mount)?.();
+    settle.delete(mount);
+    revoke(mount);
+  };
+  render.ready = mount => readiness.get(mount) ?? Promise.resolve();
+  return render;
 }

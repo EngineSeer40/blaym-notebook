@@ -15,6 +15,8 @@ import type {
   HistoryOutline,
   OutlineRequest,
   RebuildResult,
+  RenameBranchRequest,
+  RenameBranchResponse,
   SearchRequest,
   SearchResponse,
   SetActiveBranchRequest,
@@ -60,6 +62,7 @@ export interface Client {
   setActiveBranch(
     req: SetActiveBranchRequest
   ): Promise<SetActiveBranchResponse>;
+  renameBranch(req: RenameBranchRequest): Promise<RenameBranchResponse>;
   /** Follow new history. Returns `stop`. */
   stream(
     explorationId: string,
@@ -123,6 +126,24 @@ export function parseFrames(buffer: string): {
   return { frames, rest };
 }
 
+/** Jupyter wants the `_xsrf` cookie echoed in a header on cookie-signed POSTs. */
+function xsrfHeader(): Record<string, string> {
+  const m =
+    typeof document !== 'undefined'
+      ? /(?:^|;\s*)_xsrf=([^;]*)/.exec(document.cookie)
+      : null;
+  if (!m) {
+    return {};
+  }
+  let token = m[1];
+  try {
+    token = decodeURIComponent(token);
+  } catch {
+    // A malformed value is sent as it is.
+  }
+  return { 'X-XSRFToken': token };
+}
+
 export function createClient(o: ClientOptions): Client {
   const be = o.backend;
 
@@ -141,7 +162,10 @@ export function createClient(o: ClientOptions): Client {
         credentials: 'same-origin',
         ...(post
           ? {
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...xsrfHeader()
+              },
               body: JSON.stringify(params)
             }
           : {})
@@ -282,6 +306,9 @@ export function createClient(o: ClientOptions): Client {
     ),
     setActiveBranch: get<SetActiveBranchRequest, SetActiveBranchResponse>(
       'set_active_branch'
+    ),
+    renameBranch: get<RenameBranchRequest, RenameBranchResponse>(
+      'rename_branch'
     ),
     stream
   };

@@ -17,13 +17,15 @@ import { chip } from './context';
 import type { ContextEntry } from './context';
 import { authors, UNKNOWN_AUTHOR } from './authors';
 import type { CellAuthor } from './authors';
+import type { CellNamer } from './cellname';
 import { baseTick } from './diffbase';
+import type { IFocusItem } from './focus';
 import type { BaseCache } from './diffbase';
 import { diff, latestOutputs } from './diff';
-import type { CellMark, DiffResult } from './diff';
-import type { VersionMode } from './modes';
+import type { CellMark, DiffResult, LineOp } from './diff';
 import type { HostLive } from './host';
-import { typedText } from './frames';
+import { crossfade, spinAfter } from './crossfade';
+import { SKIP_LAG_MS, TYPE_PACE, pendingChars, typeStep } from './frames';
 import type { Frames } from './frames';
 import type { Session } from './session';
 import { edgeBanner } from './shell';
@@ -46,15 +48,25 @@ const KNOWN_OUTPUT_TYPES = new Set([
 ]);
 
 /** Draws one output item into `mount`. The default shows the preview as text. */
-export type OutputRenderer = (item: OutputItem, mount: HTMLElement) => void;
+export type OutputRenderer = ((
+  item: OutputItem,
+  mount: HTMLElement
+) => void) & {
+  /** Frees what the renderer holds for a mount that is dropped (fetches, blob URLs). */
+  release?(mount: HTMLElement): void;
+  /** Settles when the mount's content has loaded and decoded (or at once when there is nothing to wait for). */
+  ready?(mount: HTMLElement): Promise<void>;
+};
 
 export interface GhostInput {
   /** The state to show; undefined shows a calm "loading" or "nothing to show" line. */
   state?: RebuiltState;
   /** Why there is no state, when there is none. */
   unavailable?: string;
-  /** One line over the cells, for example "notebook at 11-12 14:03:20 · tick 59". */
+  /** One line over the cells, for example "notebook at 11-12 14:03:20". */
   header: string;
+  /** The tick shown, kept on the header label as `data-tick` (not displayed). */
+  tick?: number;
   /** A newer state is on its way; the cells shown are the previous ones. */
   loading: boolean;
   focusedCell: string | null;
@@ -66,10 +78,12 @@ export interface GhostInput {
   diff?: GhostDiff;
   /** Who made each cell's latest change; a cell not in it is unknown. */
   authors?: ReadonlyMap<string, CellAuthor>;
-  /** "continue from here", shown in the header while looking back; `reason` disables it and is said in a tooltip and a muted line. */
-  action?: { label: string; reason?: string; onClick(): void };
+  /** Present while looking back: the header's "back to now" button calls it. */
+  onBackToNow?: () => void;
   /** Calm notes over the cells: a restart, a gap, a change from outside. */
   banners?: readonly EdgeNote[];
+  /** The same cell names the Changes rows use, shown small beside `In [n]`. */
+  cellName?: CellNamer;
   /** A quick frame: the code to show per cell (typing in), and no author chips. */
   quick?: { code: ReadonlyMap<string, string> };
 }
@@ -110,7 +124,16 @@ export function edgeNotes(
     });
   }
   for (const g of state.gaps) {
+    // Blaym's own restart, or a closed gap with no change from outside after it: nothing was lost, so no note.
+    const quiet =
+      g.reason === 'kernel_restart' ||
+      (g.endedTick !== undefined &&
+        !(
+          state.lastOutsideChange &&
+          state.lastOutsideChange.tick >= g.startedTick
+        ));
     if (
+      !quiet &&
       g.startedTick <= range.lastTick &&
       (g.endedTick === undefined || g.endedTick >= range.firstTick)
     ) {
@@ -159,21 +182,15 @@ function authorChip(a: CellAuthor): HTMLElement {
   return c;
 }
 
-/**
- * The marks over the shown cells. `against` says which way time runs: against
- * now the shown notebook is the older one ("since"); against the previous
- * version it is the newer one ("in this version").
- */
+/** The marks over the shown cells: the shown notebook is the newer one, the base the state just before the change. */
 export interface GhostDiff {
   result: DiffResult;
-  against: 'now' | 'previous';
 }
 
 interface Overlay {
   mark?: CellMark;
-  /** A cell only the base has: a faded row at the place it had. */
+  /** A cell only the base has: a red row at the place it had. */
   ghostRow: boolean;
-  against: 'now' | 'previous';
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -199,6 +216,13 @@ function sizeText(bytes: number): string {
       : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+// Colour codes; also a bare `[31m` left where the ESC byte was lost.
+const stripAnsi = (text: string): string =>
+  text.replace(
+    /\u001b\[[0-9;]*[A-Za-z]|[\u001b\ufffd]\[\d+(?:;\d+)*m|\u001b/g,
+    ''
+  );
+
 /** The default output renderer: the preview as text, or a labelled placeholder. */
 export const renderOutputText: OutputRenderer = (item, mount) => {
   mount.setAttribute('data-output-type', item.outputType);
@@ -210,7 +234,7 @@ export const renderOutputText: OutputRenderer = (item, mount) => {
     const kinds = item.mimeTypes.join(', ') || item.outputType;
     mount.append(el('div', 'bv-placeholder', `no text version · ${kinds}`));
   } else {
-    mount.append(el('pre', 'bv-out-text', item.preview));
+    mount.append(el('pre', 'bv-out-text', stripAnsi(item.preview)));
   }
   if (item.truncated) {
     mount.append(
@@ -247,25 +271,15 @@ function runStatus(run: RunState): HTMLElement {
 
 /** The kind of left edge a cell gets, and the plain words for it; none when unmarked. */
 function overlayClass(o: Overlay): { cls: string; note: string } | undefined {
-  // Against now the shown notebook is the older: a cell only it has is gone since,
-  // and a cell only the base has was added since.
-  const since = o.against === 'now';
   if (o.ghostRow) {
-    return since
-      ? { cls: 'bv-mark-added bv-mark-ghost', note: 'added since' }
-      : {
-          cls: 'bv-mark-removed bv-mark-ghost',
-          note: 'deleted in this version'
-        };
+    return { cls: 'bv-mark-removed bv-mark-ghost', note: 'deleted' };
   }
   const m = o.mark;
   if (!m) {
     return undefined;
   }
   if (m.added) {
-    return since
-      ? { cls: 'bv-mark-removed', note: 'deleted since' }
-      : { cls: 'bv-mark-added', note: 'added in this version' };
+    return { cls: 'bv-mark-added', note: 'added' };
   }
   const notes = [
     m.moved ? 'moved' : '',
@@ -276,79 +290,227 @@ function overlayClass(o: Overlay): { cls: string; note: string } | undefined {
     : undefined;
 }
 
-/** The code as text; changed lines go in their own tinted block when there are any. */
+const GUTTER: Record<LineOp['op'], string> = {
+  keep: 'bv-line',
+  del: 'bv-line bv-line-del',
+  add: 'bv-line bv-line-add'
+};
+
+/**
+ * The code as text; with line ops (a changed, added or deleted cell) a unified
+ * diff: kept lines plain, removed lines red with a minus, added lines green with a plus.
+ */
 function codeBlock(
   cell: NotebookCell,
-  mark: CellMark | undefined,
+  overlay: Overlay | undefined,
   text = cell.code
 ): HTMLElement {
   const code = el('pre', 'bv-gcell-code');
-  if (!mark || (mark.changedLines.length === 0 && !mark.wholeCell)) {
+  const mark = overlay?.mark;
+  const whole = (op: LineOp['op']): LineOp[] =>
+    cell.code.split('\n').map(t => ({ op, text: t }));
+  const ops = overlay?.ghostRow
+    ? whole('del')
+    : mark?.added
+      ? whole('add')
+      : mark?.lines;
+  if (ops) {
+    for (const o of ops) {
+      code.append(el('span', GUTTER[o.op], o.text));
+    }
+  } else if (mark?.wholeCell) {
+    for (const line of cell.code.split('\n')) {
+      code.append(el('span', 'bv-line bv-line-changed', line));
+    }
+  } else {
     code.textContent = text;
-    return code;
   }
-  const changed = new Set(mark.changedLines);
-  cell.code.split('\n').forEach((line, i) => {
-    code.append(
-      el(
-        'span',
-        mark.wholeCell || changed.has(i)
-          ? 'bv-line bv-line-changed'
-          : 'bv-line',
-        line
-      )
-    );
-  });
   return code;
 }
 
-function cellCard(
+/** The nearest ancestor of `el` that scrolls, or `fallback`. */
+function scrollParent(el: HTMLElement, fallback: HTMLElement): HTMLElement {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY;
+    if (o === 'auto' || o === 'scroll') {
+      return p;
+    }
+  }
+  return fallback;
+}
+
+/** A cell's card and what was last written into it, so an update writes only what differs. */
+interface Card {
+  el: HTMLElement;
+  cellId: string;
+  input: GhostInput;
+  label: HTMLElement;
+  code: HTMLElement;
+  side: HTMLElement;
+  out?: HTMLElement;
+  /** How each output mount was drawn, to upgrade quick ones and to release them. */
+  mounts: Map<
+    HTMLElement,
+    {
+      item: OutputItem;
+      mode: 'quick' | 'full';
+      release?: (m: HTMLElement) => void;
+    }
+  >;
+  /** An output row replaced by a newer one that is still loading; it stays on show until then. */
+  swap?: {
+    held: { row: HTMLElement; mounts: Card['mounts'] };
+    stack: HTMLElement;
+    row: HTMLElement;
+    flipping: boolean;
+  };
+  codeSig: string;
+  outSig: string;
+  baseClass: string;
+  /** Position in the book, to flash a card that moved. */
+  index: number;
+}
+
+/** The persistent book of one target. */
+interface Book {
+  el: HTMLElement;
+  head: HTMLElement;
+  banners: HTMLElement;
+  cells: HTMLElement;
+  cards: Map<string, Card>;
+  /** The head's own elements, created once and updated in place. */
+  label: HTMLElement;
+  /** The "back to now" button, shown while looking back. */
+  button: HTMLButtonElement;
+  /** The fixed place at the header's end where the loading tag may appear. */
+  slot: HTMLElement;
+  loadingTimer?: number;
+  /** The latest `onBackToNow`, read by the button. */
+  onBackToNow?: () => void;
+}
+
+const books = new WeakMap<HTMLElement, Book>();
+
+function createCard(cellId: string): Card {
+  const el0 = el('div', 'bv-gcell');
+  el0.tabIndex = 0;
+  const row = el('div', 'bv-gcell-row');
+  const label = el('span', 'bv-gcell-label');
+  const code = el('pre', 'bv-gcell-code');
+  const side = el('div', 'bv-gcell-side');
+  row.append(label, code, side);
+  el0.append(row);
+  const card: Card = {
+    el: el0,
+    cellId,
+    input: undefined as unknown as GhostInput,
+    label,
+    code,
+    side,
+    mounts: new Map(),
+    codeSig: '',
+    outSig: '',
+    baseClass: '',
+    index: -1
+  };
+  el0.addEventListener('click', () => {
+    // Selecting text in a card is not a click on the card.
+    const sel = window.getSelection();
+    if (
+      sel &&
+      !sel.isCollapsed &&
+      sel.anchorNode &&
+      el0.contains(sel.anchorNode)
+    ) {
+      return;
+    }
+    card.input.onFocus(card.cellId);
+  });
+  el0.addEventListener('keydown', ev => {
+    if (ev.key === 'Enter' && ev.target === el0) {
+      card.input.onFocus(card.cellId);
+    }
+  });
+  return card;
+}
+
+function updateCard(
+  card: Card,
   cell: NotebookCell,
   state: RebuiltState,
   input: GhostInput,
   overlay?: Overlay
-): HTMLElement {
+): void {
+  card.input = input;
+  card.cellId = cell.cellId;
   const isCode = cell.cellType === 'code';
-  const card = el('div', isCode ? 'bv-gcell' : 'bv-gcell bv-gcell-text');
-  card.setAttribute('data-cell-id', cell.cellId);
-  card.tabIndex = 0;
   const marked = overlay ? overlayClass(overlay) : undefined;
-  if (marked) {
-    card.className += ` ${marked.cls}`;
+  const cls = `${isCode ? 'bv-gcell' : 'bv-gcell bv-gcell-text'}${
+    marked ? ` ${marked.cls}` : ''
+  }`;
+  const focused = input.focusedCell === cell.cellId;
+  // The class is set from scratch only when the marks change, then focus is toggled.
+  if (card.baseClass !== cls) {
+    card.el.className = cls;
+    card.baseClass = cls;
   }
-  if (input.focusedCell === cell.cellId) {
-    card.classList.add('bv-gcell-focused');
-  }
-  card.addEventListener('click', () => input.onFocus(cell.cellId));
-  card.addEventListener('keydown', ev => {
-    if (ev.key === 'Enter' && ev.target === card) {
-      input.onFocus(cell.cellId);
-    }
-  });
+  card.el.classList.toggle('bv-gcell-focused', focused);
+  card.el.setAttribute('data-cell-id', cell.cellId);
 
   const run = isCode ? latestRun(state.runs, cell.cellId) : undefined;
   const count = run?.runCount ?? cell.runCount;
   const n = count === undefined ? ' ' : String(count);
-
-  const head = el('div', 'bv-gcell-row');
-  if (isCode) {
-    head.append(el('span', 'bv-gcell-label', `In [${n}]:`));
+  const label = isCode ? `In [${n}]:` : '';
+  const fullName = isCode ? (input.cellName?.(cell.cellId) ?? '') : '';
+  const name = /^cell \d+/.exec(fullName)?.[0] ?? fullName;
+  const labelSig = `${label}\u0000${name}`;
+  if (card.label.getAttribute('data-sig') !== labelSig) {
+    card.label.setAttribute('data-sig', labelSig);
+    card.label.textContent = label;
+    if (name) {
+      const tag = el('span', 'bv-gcell-name', name);
+      tag.title = name;
+      card.label.append(tag);
+    }
   }
-  head.append(
-    codeBlock(cell, overlay?.mark, input.quick?.code.get(cell.cellId))
-  );
-  const side = el('div', 'bv-gcell-side');
+  if (!isCode) {
+    card.label.remove();
+  } else if (!card.label.parentElement) {
+    card.code.before(card.label);
+  }
+
+  const mark = overlay?.mark;
+  const shown = input.quick?.code.get(cell.cellId);
+  const codeSig = JSON.stringify([
+    shown ?? cell.code,
+    cell.code,
+    overlay?.ghostRow,
+    mark?.added,
+    mark?.wholeCell,
+    mark?.lines
+  ]);
+  // While moving, the code box holds the target's height so typing never shifts the layout.
+  card.code.style.minHeight = input.quick
+    ? `${cell.code.split('\n').length}lh`
+    : '';
+  if (codeSig !== card.codeSig) {
+    card.codeSig = codeSig;
+    card.code.replaceChildren(
+      ...Array.from(codeBlock(cell, overlay, shown).childNodes)
+    );
+  }
+
+  const side = card.side;
+  side.replaceChildren();
   if (marked?.note) {
     side.append(el('span', 'bv-mark-note', marked.note));
   }
   const who = input.authors?.get(cell.cellId) ?? UNKNOWN_AUTHOR;
-  if (!input.quick) {
-    const whoChip = authorChip(who);
-    whoChip.setAttribute('data-author', who.author);
-    side.append(whoChip);
-  }
-  if (!input.quick && who.author === 'ai' && who.chatTurnId) {
-    const prompt = el('button', 'bv-link bv-prompt-link', 'prompt \u2197');
+  const whoChip = authorChip(who);
+  whoChip.setAttribute('data-author', who.author);
+  side.append(whoChip);
+  if (who.author === 'ai' && who.chatTurnId) {
+    const prompt = el('button', 'bv-link bv-prompt-link', 'prompt ↗');
     prompt.type = 'button';
     prompt.title = 'The prompt that made this change';
     side.append(prompt);
@@ -361,120 +523,336 @@ function cellCard(
     show.type = 'button';
     show.addEventListener('click', ev => {
       ev.stopPropagation();
-      input.onShow?.(cell.cellId);
+      card.input.onShow?.(card.cellId);
     });
     side.append(show);
   }
-  head.append(side);
-  card.append(head);
 
   const out = isCode ? latestOutputs(cell) : undefined;
+  const pasted =
+    !!out &&
+    out.runId.startsWith('pasted:') &&
+    !state.runs.some(r => r.cellId === cell.cellId);
+  const outRun = out && state.runs.find(r => r.runId === out.runId);
+  const outN = outRun?.runCount ?? cell.runCount;
+  const prev = mark?.outputsChanged ? mark.baseOutputs : undefined;
+  const outSig =
+    out || prev
+      ? JSON.stringify([
+          out?.runId,
+          outN,
+          pasted,
+          out?.items.map(i => i.contentHash),
+          prev?.items.map(i => i.contentHash),
+          !!mark?.outputsChanged
+        ])
+      : '';
+  if (outSig === card.outSig) {
+    // A mount drawn as a placeholder gets its content once the book settles.
+    if (!input.quick) {
+      for (const [mount, rec] of card.mounts) {
+        if (rec.mode === 'quick') {
+          rec.mode = 'full';
+          const draw = input.renderOutput ?? renderOutputText;
+          rec.release = draw.release;
+          draw(rec.item, mount);
+        }
+      }
+    }
+    return;
+  }
+  if (
+    input.quick &&
+    card.out &&
+    Array.from(card.mounts.values()).some(r => r.mode === 'full')
+  ) {
+    // While moving, a loaded output stays; the settled frame swaps it for the new one.
+    return;
+  }
+  card.outSig = outSig;
+  // A picture on show stays until its replacement has loaded (never when moving: those are placeholders).
+  const draw = input.renderOutput ?? renderOutputText;
+  const ready = draw.ready;
+  let held: NonNullable<Card['swap']>['held'] | undefined;
+  const swap = card.swap;
+  if (swap) {
+    card.swap = undefined;
+    if (swap.flipping || input.quick || !ready) {
+      // Nearly or fully shown: it becomes plain content, and may itself be held next.
+      swap.held.mounts.forEach((rec, m) => rec.release?.(m));
+      swap.held.row.remove();
+      swap.stack.replaceWith(swap.row);
+      clearFade(swap.row);
+    } else {
+      releaseCard(card);
+      swap.row.remove();
+      card.out = swap.held.row;
+      card.mounts = swap.held.mounts;
+      swap.stack.replaceWith(swap.held.row);
+      clearFade(swap.held.row);
+    }
+  }
+  if (card.out && ready && !input.quick && (out || prev)) {
+    held = { row: card.out, mounts: new Map(card.mounts) };
+    card.mounts.clear();
+  } else {
+    releaseCard(card);
+    card.out?.remove();
+  }
+  card.out = undefined;
+  if (!out && !prev) {
+    return;
+  }
+  const row = el('div', 'bv-gcell-row bv-gcell-out');
+  const items = el('div', 'bv-out-items');
+  const drawItems = (list: readonly OutputItem[], into: HTMLElement) => {
+    for (const item of list) {
+      const mount = el('div', 'bv-out-item');
+      mount.setAttribute('data-content-hash', item.contentHash);
+      card.mounts.set(mount, {
+        item,
+        mode: input.quick ? 'quick' : 'full',
+        release: draw.release
+      });
+      draw(item, mount);
+      into.append(mount);
+    }
+  };
   if (out) {
-    const outRun = state.runs.find(r => r.runId === out.runId);
-    const outN = outRun?.runCount ?? cell.runCount;
-    const row = el('div', 'bv-gcell-row bv-gcell-out');
     row.append(
       el('span', 'bv-gcell-label', `Out [${outN === undefined ? ' ' : outN}]:`)
     );
-    const items = el('div', 'bv-out-items');
-    const draw = input.renderOutput ?? renderOutputText;
-    for (const item of out.items) {
-      const mount = el('div', 'bv-out-item');
-      mount.setAttribute('data-content-hash', item.contentHash);
-      draw(item, mount);
-      items.append(mount);
+    if (mark?.outputsChanged) {
+      items.classList.add('bv-out-new');
     }
-    row.append(items);
-    card.append(row);
-    // Outputs that came with a paste stay marked until the cell's own first run.
-    if (
-      out.runId.startsWith('pasted:') &&
-      !state.runs.some(r => r.cellId === cell.cellId)
-    ) {
-      items.append(el('div', 'bv-copied-note', 'output copied with the cell'));
-    }
+    drawItems(out.items, items);
+  } else {
+    row.append(el('span', 'bv-gcell-label', 'Out:'));
   }
-  return card;
+  // The output this change replaced, folded under the new one and drawn the same way.
+  if (prev) {
+    const old = el('details', 'bv-out-prev');
+    old.append(
+      el(
+        'summary',
+        'bv-out-prev-sum',
+        out ? '− previous output' : '− output removed'
+      )
+    );
+    const oldItems = el('div', 'bv-out-items');
+    drawItems(prev.items, oldItems);
+    old.append(oldItems);
+    items.append(old);
+  }
+  row.append(items);
+  card.out = row;
+  if (held && ready) {
+    const stack = el('div');
+    held.row.replaceWith(stack);
+    stack.append(held.row, row);
+    const mine = { held, stack, row, flipping: false };
+    card.swap = mine;
+    const loaded = Promise.race([
+      Promise.all(Array.from(card.mounts.keys()).map(m => ready(m))),
+      new Promise(done => window.setTimeout(done, 4000))
+    ]).then(() => {
+      mine.flipping = card.swap === mine;
+    });
+    const stopSpin = spinAfter(stack);
+    void crossfade(stack, [held.row], row, loaded).then(() => {
+      stopSpin();
+      if (card.swap === mine) {
+        card.swap = undefined;
+        mine.held.mounts.forEach((rec, m) => rec.release?.(m));
+        stack.replaceWith(row);
+        clearFade(row);
+      }
+    });
+  } else {
+    card.el.append(row);
+  }
+  // Outputs that came with a paste stay marked until the cell's own first run.
+  if (pasted) {
+    items.append(el('div', 'bv-copied-note', 'output copied with the cell'));
+  }
 }
 
-/** Draws `input` into `target`, replacing what was there. */
-export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
+/** Releases what the renderer holds for every output mount of a card. */
+function releaseCard(card: Card): void {
+  for (const [mount, rec] of card.mounts) {
+    rec.release?.(mount);
+  }
+  card.mounts.clear();
+  if (card.swap) {
+    card.swap.held.mounts.forEach((rec, m) => rec.release?.(m));
+    card.swap = undefined;
+  }
+}
+
+function clearFade(row: HTMLElement): void {
+  row.classList.remove('bv-xf-new', 'bv-xf-old', 'bv-xf-gone', 'bv-in');
+}
+
+const LOADING_TAG_MS = 300;
+
+function createBook(): Book {
   const book = el('div', 'bv-book');
-  book.classList.toggle('bv-book-loading', input.loading);
   const head = el('div', 'bv-book-head');
-  head.append(el('span', 'bv-label', input.header));
-  if (input.loading) {
-    const tag = el('span', 'bv-loading-tag', 'loading');
-    tag.setAttribute('role', 'status');
-    head.append(tag);
-  }
-  const action = input.action;
-  if (action) {
-    const b = el('button', 'bv-continue', action.label) as HTMLButtonElement;
-    b.type = 'button';
-    b.disabled = action.reason !== undefined;
-    b.title =
-      action.reason ??
-      'Start a new branch from this moment and switch the notebook to it';
-    b.addEventListener('click', () => action.onClick());
-    head.append(b);
-    if (action.reason !== undefined) {
-      head.append(el('span', 'bv-muted bv-continue-why', action.reason));
-    }
-  }
-  book.append(head);
-  if (input.banners?.length) {
-    const notes = el('div', 'bv-banners');
-    for (const n of input.banners) {
-      notes.append(edgeBanner(n.kind, n.text));
-    }
-    book.append(notes);
-  }
+  const banners = el('div', 'bv-banners');
   const cells = el('div', 'bv-book-cells');
-  if (!input.state) {
-    cells.append(
-      el('p', 'bv-muted', input.unavailable ?? 'Loading the notebook…')
-    );
-  } else if (input.state.notebook.cells.length === 0) {
-    cells.append(
-      el('p', 'bv-muted', 'The notebook had no cells at this moment.')
-    );
+  book.append(head, cells);
+  const label = el('span', 'bv-label');
+  const button = el(
+    'button',
+    'bv-button bv-back-to-now',
+    'back to now'
+  ) as HTMLButtonElement;
+  button.type = 'button';
+  button.title = 'Return to the latest state of this branch';
+  const made: Book = {
+    el: book,
+    head,
+    banners,
+    cells,
+    cards: new Map(),
+    label,
+    button,
+    slot: el('span', 'bv-loading-slot')
+  };
+  button.addEventListener('click', () => made.onBackToNow?.());
+  return made;
+}
+
+/** Shows or hides the loading state of the book in `target` without redrawing it. */
+export function setGhostLoading(target: HTMLElement, loading: boolean): void {
+  const book = books.get(target);
+  if (!book) {
+    return;
+  }
+  const slot = book.slot;
+  if (!loading) {
+    window.clearTimeout(book.loadingTimer);
+    book.loadingTimer = undefined;
+    slot.querySelector('.bv-loading-tag')?.remove();
+  } else if (book.loadingTimer === undefined && !slot.firstChild) {
+    // The cells are never dimmed; the tag shows only if the answer is slow, in a slot that is always there.
+    book.loadingTimer = window.setTimeout(() => {
+      book.loadingTimer = undefined;
+      const next = el('span', 'bv-loading-tag', 'loading');
+      next.setAttribute('role', 'status');
+      slot.append(next);
+    }, LOADING_TAG_MS);
+  }
+}
+
+/** Draws `input` into `target`; a target already holding a book is updated by cell id. */
+export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
+  let book = books.get(target);
+  if (!book || target.firstElementChild !== book.el) {
+    book = createBook();
+    books.set(target, book);
+    target.replaceChildren(book.el);
+  }
+  book.onBackToNow = input.onBackToNow;
+  book.label.textContent = input.header;
+  if (input.tick !== undefined) {
+    book.label.setAttribute('data-tick', String(input.tick));
   } else {
-    const state = input.state;
-    const d = input.diff;
-    const rows: { cell: NotebookCell; ghostRow: boolean }[] =
-      state.notebook.cells.map(cell => ({ cell, ghostRow: false }));
-    // Cells only the base has go back at the index they had there (base order).
-    for (const gone of d?.result.deleted ?? []) {
-      rows.splice(Math.min(gone.index, rows.length), 0, {
-        cell: gone.cell,
-        ghostRow: true
-      });
+    book.label.removeAttribute('data-tick');
+  }
+  if (!book.label.parentElement) {
+    book.head.append(book.label);
+  }
+  book.head.toggleAttribute('data-looking-back', !!input.onBackToNow);
+  if (input.onBackToNow) {
+    if (!book.button.parentElement) {
+      book.head.append(book.button);
     }
-    for (const row of rows) {
-      cells.append(
-        cellCard(
-          row.cell,
-          state,
-          input,
-          d && {
-            mark: d.result.cells.get(row.cell.cellId),
-            ghostRow: row.ghostRow,
-            against: d.against
-          }
-        )
-      );
+  } else {
+    book.button.remove();
+  }
+  if (input.banners?.length) {
+    book.banners.replaceChildren(
+      ...input.banners.map(n => edgeBanner(n.kind, n.text))
+    );
+    if (book.banners.parentElement !== book.el) {
+      book.el.insertBefore(book.banners, book.cells);
+    }
+  } else {
+    book.banners.remove();
+  }
+
+  if (book.head.lastElementChild !== book.slot) {
+    book.head.append(book.slot);
+  }
+  setGhostLoading(target, input.loading);
+  const cells = book.cells;
+  const state = input.state;
+  const message = !state
+    ? (input.unavailable ?? 'Loading the notebook…')
+    : state.notebook.cells.length === 0
+      ? 'The notebook had no cells at this moment.'
+      : undefined;
+  if (!state || message !== undefined) {
+    book.cards.forEach(releaseCard);
+    book.cards.clear();
+    cells.replaceChildren(el('p', 'bv-muted', message));
+    return;
+  }
+  const d = input.diff;
+  const rows: { key: string; cell: NotebookCell; ghostRow: boolean }[] =
+    state.notebook.cells.map(cell => ({
+      key: cell.cellId,
+      cell,
+      ghostRow: false
+    }));
+  // Cells only the base has go back at the index they had there (base order).
+  for (const gone of d?.result.deleted ?? []) {
+    rows.splice(Math.min(gone.index, rows.length), 0, {
+      key: `ghost:${gone.cell.cellId}`,
+      cell: gone.cell,
+      ghostRow: true
+    });
+  }
+  const keys = new Set(rows.map(r => r.key));
+  for (const [key, card] of book.cards) {
+    if (!keys.has(key)) {
+      releaseCard(card);
+      card.el.remove();
+      book.cards.delete(key);
     }
   }
-  book.append(cells);
-  const top = target.scrollTop;
-  target.replaceChildren(book);
-  target.scrollTop = top;
+  cells.querySelector(':scope > p')?.remove();
+  rows.forEach((row, i) => {
+    let card = book.cards.get(row.key);
+    if (!card) {
+      card = createCard(row.cell.cellId);
+      book.cards.set(row.key, card);
+    }
+    updateCard(
+      card,
+      row.cell,
+      state,
+      input,
+      d && {
+        mark: d.result.cells.get(row.cell.cellId),
+        ghostRow: row.ghostRow
+      }
+    );
+    if (cells.children[i] !== card.el) {
+      cells.insertBefore(card.el, cells.children[i] ?? null);
+    }
+    card.index = i;
+  });
 }
 
 export interface Ghost {
   /** The timeline index, for the time in the header. */
   setEntries(entries: readonly ContextEntry[]): void;
+  /** Draws again, for example after the side panel's view changed. */
+  refresh(): void;
+  /** Draws again and scrolls to the selected point's cell, even if it was already followed. */
+  show(): void;
 }
 
 /** Keeps `target` showing the session's shown state, following the focus. */
@@ -483,19 +861,21 @@ export function createGhost(
   session: Session,
   live?: HostLive,
   renderOutput?: OutputRenderer,
-  diffs?: { cache: BaseCache; mode: VersionMode },
+  diffs?: { cache: BaseCache; active(): boolean },
   quick?: {
     frames: Frames;
     output: OutputRenderer;
     pace?: number;
     lagMs?: number;
-  }
+  },
+  cellName?: CellNamer
 ): Ghost {
   let entries: readonly ContextEntry[] = [];
   // The code on show per cell, and the cells typing toward a newer version.
   const shown = new Map<string, string>();
-  const typing = new Map<string, { from: string; to: string; t0: number }>();
+  const typing = new Map<string, { target: string; budget: number }>();
   let typingFrame = 0;
+  let lastFrame = 0;
 
   const timeAt = (tick: number): number | undefined => {
     let found: ContextEntry | undefined;
@@ -508,71 +888,63 @@ export function createGhost(
     return found?.timeMs;
   };
 
-  /** The quick frame: the newest answer without diff, chips or blobs; changed code types in. */
-  function drawQuick(state: RebuiltState, header: string): void {
-    const t = performance.now();
+  /** While moving: the code on show per cell. A slow drag types changed code toward the newest answer; otherwise it snaps. */
+  function movingCode(state: RebuiltState): Map<string, string> {
+    const slow = !!quick?.frames.isSlow();
+    const skipAt =
+      ((quick?.pace ?? TYPE_PACE) * (quick?.lagMs ?? SKIP_LAG_MS)) / 1000;
     const code = new Map<string, string>();
+    const ids = new Set<string>();
     for (const cell of state.notebook.cells) {
+      ids.add(cell.cellId);
       const before = shown.get(cell.cellId);
-      const run = typing.get(cell.cellId);
-      if (run && run.to !== cell.code) {
-        // The next answer came first: jump to it.
+      if (
+        !slow ||
+        before === undefined ||
+        before === cell.code ||
+        pendingChars(before, cell.code) > skipAt
+      ) {
         typing.delete(cell.cellId);
-      } else if (!run && before !== undefined && before !== cell.code) {
-        typing.set(cell.cellId, { from: before, to: cell.code, t0: t });
+        code.set(cell.cellId, cell.code);
+      } else {
+        const run = typing.get(cell.cellId) ?? { target: cell.code, budget: 0 };
+        run.target = cell.code;
+        typing.set(cell.cellId, run);
+        code.set(cell.cellId, before);
       }
-      code.set(cell.cellId, cell.code);
     }
     for (const id of Array.from(typing.keys())) {
-      if (!code.has(id)) {
+      if (!ids.has(id)) {
         typing.delete(id);
       }
     }
-    typedNow(code, t);
     shown.clear();
     for (const [id, text] of code) {
       shown.set(id, text);
     }
-    renderGhostBook(target, {
-      state,
-      header,
-      loading: false,
-      focusedCell: session.focus.get().focusedCell,
-      onFocus: cellId => session.focus.focusCell(cellId),
-      onShow: live ? cellId => live.scrollToCell(cellId) : undefined,
-      renderOutput: quick?.output,
-      quick: { code }
-    });
-    scheduleTyping();
-  }
-
-  /** Puts each typing cell's text for time `t` into `code`; finished cells leave `typing`. */
-  function typedNow(code: Map<string, string>, t: number): void {
-    for (const [id, run] of typing) {
-      const text = typedText(
-        run.from,
-        run.to,
-        t - run.t0,
-        quick?.pace,
-        quick?.lagMs
-      );
-      code.set(id, text);
-      if (text === run.to) {
-        typing.delete(id);
-      }
-    }
+    return code;
   }
 
   function scheduleTyping(): void {
     if (typing.size === 0 || typingFrame) {
       return;
     }
-    typingFrame = window.requestAnimationFrame(() => {
+    typingFrame = window.requestAnimationFrame(now => {
       typingFrame = 0;
-      const code = new Map<string, string>();
-      typedNow(code, performance.now());
-      for (const [id, text] of code) {
+      const dt = Math.min(100, now - (lastFrame || now));
+      lastFrame = now;
+      for (const [id, run] of typing) {
+        run.budget += ((quick?.pace ?? TYPE_PACE) * dt) / 1000;
+        const n = Math.floor(run.budget);
+        if (n < 1) {
+          continue;
+        }
+        run.budget -= n;
+        const text = typeStep(shown.get(id) ?? run.target, run.target, n);
         shown.set(id, text);
+        if (text === run.target) {
+          typing.delete(id);
+        }
         const pre = target.querySelector(
           `[data-cell-id="${CSS.escape(id)}"] .bv-gcell-code`
         );
@@ -580,49 +952,129 @@ export function createGhost(
           pre.textContent = text;
         }
       }
+      if (typing.size === 0) {
+        lastFrame = 0;
+      }
       scheduleTyping();
     });
   }
+
+  /**
+   * The base to diff the shown state against: only while the changes view is
+   * up, a row is selected and the shown moment is that row's last. `tick` is
+   * undefined when nothing came before (the base is an empty notebook).
+   */
+  function wantedBase(view: ReturnType<Session['view']>) {
+    const selected = session.focus.get().selected;
+    if (
+      !diffs?.active() ||
+      !selected ||
+      view.shown?.tick !== selected.lastTick
+    ) {
+      return undefined;
+    }
+    return { tick: baseTick(entries, selected.firstTick) };
+  }
+
+  /** The selection the ghost book last scrolled to, so a redraw does not repeat it. */
+  let followed: unknown = session.focus.get().selected;
+
+  /** Scrolls the selected point's cell into its scroll container and marks what it changed. */
+  function follow(selected: IFocusItem): void {
+    const entry = entries.find(
+      e =>
+        e.cellId !== null &&
+        e.tick >= selected.firstTick &&
+        e.tick <= selected.lastTick
+    );
+    const card = entry?.cellId
+      ? target.querySelector<HTMLElement>(
+          `[data-cell-id="${CSS.escape(entry.cellId)}"]`
+        )
+      : null;
+    if (!card) {
+      return;
+    }
+    const box = scrollParent(card, target);
+    const full = box.getBoundingClientRect();
+    // The sticky header covers the top of the region.
+    const headHeight =
+      target.querySelector<HTMLElement>('.bv-book-head')?.offsetHeight ?? 0;
+    const cr = {
+      top: full.top + headHeight,
+      bottom: full.bottom,
+      height: full.height - headHeight
+    };
+    const r = card.getBoundingClientRect();
+    if (r.top < cr.top || r.bottom > cr.bottom) {
+      const top =
+        r.top < cr.top || r.height > cr.height
+          ? box.scrollTop + r.top - cr.top - 8
+          : box.scrollTop + r.bottom - cr.bottom + 8;
+      const far = Math.abs(r.top - cr.top) > cr.height;
+      box.scrollTo({ top, behavior: far ? 'auto' : 'smooth' });
+    }
+    // An Edit marks the lines it changed (when the marks are drawn); every other kind the whole cell.
+    const lines =
+      selected.kind === 'edit'
+        ? Array.from(card.querySelectorAll('.bv-line-add, .bv-line-del'))
+        : [];
+    const marked = lines.length ? lines : [card];
+    for (const m of marked) {
+      m.classList.remove('bv-followed');
+      void (m as HTMLElement).offsetWidth;
+      m.classList.add('bv-followed');
+    }
+    window.setTimeout(
+      () => marked.forEach(m => m.classList.remove('bv-followed')),
+      650
+    );
+  }
+
+  // What the last draw was made from; the subscriber redraws only when it changes.
+  let drawn: unknown[] = [];
 
   function draw(): void {
     const view = session.view();
     const result = view.shown?.result;
     const ok = result && result.status === 'ok' ? result.state : undefined;
     const tick = ok?.position.lastEventTick ?? view.shown?.tick;
+    drawn = [view.shown, view.mode, view.branchId, session.switching()];
     let header = 'notebook';
     if (tick !== undefined) {
       const ms = view.mode === 'lookingBack' ? timeAt(tick) : undefined;
       header =
         view.mode === 'lookingBack'
-          ? `notebook at ${ms === undefined ? '…' : formatTime(ms)} · tick ${tick}`
-          : `notebook now · tick ${tick}`;
+          ? `notebook at ${ms === undefined ? '…' : formatTime(ms)} · looking back`
+          : 'notebook now';
     }
-    if (quick?.frames.isMoving() && ok) {
-      drawQuick(ok, header);
-      return;
-    }
-    typing.clear();
-    shown.clear();
-    for (const cell of ok?.notebook.cells ?? []) {
-      shown.set(cell.cellId, cell.code);
-    }
-    const against = session.focus.get().diffBase;
-    const wanted = baseTick(against, view, entries, diffs?.mode ?? 'grouped');
+    const moving = !!quick?.frames.isMoving() && !!ok;
+    let code: Map<string, string> | undefined;
     let marks: GhostDiff | undefined;
-    if (diffs && ok && wanted !== undefined) {
-      const base = diffs.cache.peek(view.branchId, wanted);
-      if (base) {
-        marks = {
-          result: diff(base, ok),
-          against: wanted > (view.tick ?? wanted) ? 'now' : 'previous'
-        };
-      } else {
-        // The marks arrive when the base has loaded; the cells are not redrawn without them.
-        void diffs.cache.load(view.branchId, wanted).then(loaded => {
-          if (loaded) {
-            draw();
-          }
-        });
+    if (moving && ok) {
+      code = movingCode(ok);
+    } else {
+      typing.clear();
+      shown.clear();
+      for (const cell of ok?.notebook.cells ?? []) {
+        shown.set(cell.cellId, cell.code);
+      }
+      const wanted = wantedBase(view);
+      if (diffs && ok && wanted) {
+        const base =
+          wanted.tick === undefined
+            ? { ...ok, notebook: { ...ok.notebook, cells: [] } }
+            : diffs.cache.peek(view.branchId, wanted.tick);
+        if (base) {
+          marks = { result: diff(base, ok) };
+        } else if (wanted.tick !== undefined) {
+          // The marks arrive when the base has loaded; the cells are not redrawn without them.
+          void diffs.cache.load(view.branchId, wanted.tick).then(loaded => {
+            if (loaded) {
+              draw();
+            }
+          });
+        }
       }
     }
     const shownAt = tick ?? 0;
@@ -644,36 +1096,58 @@ export function createGhost(
       authors: authors(entries, shownAt),
       banners: ok ? edgeNotes(ok, range, latestChange, timeAt) : undefined,
       diff: marks,
+      tick,
       state: ok,
       unavailable:
         result && result.status !== 'ok'
           ? 'No notebook state could be built for this moment.'
           : undefined,
       header,
-      action:
-        view.mode === 'lookingBack' && ok
-          ? {
-              label: 'continue from here',
-              reason: session.switching()
-                ? 'switching…'
-                : session.continueBlocked(),
-              onClick: () => session.continueFromHere()
+      onBackToNow:
+        view.mode === 'lookingBack'
+          ? () => {
+              session.focus.select(null);
+              session.backToNow();
             }
           : undefined,
       loading: view.freshness === 'loading',
       focusedCell: session.focus.get().focusedCell,
       onFocus: cellId => session.focus.focusCell(cellId),
       onShow: live ? cellId => live.scrollToCell(cellId) : undefined,
-      renderOutput
+      renderOutput: moving ? quick?.output : renderOutput,
+      cellName,
+      quick: code && { code }
     });
+    if (moving) {
+      scheduleTyping();
+    } else if (
+      selected &&
+      selected !== followed &&
+      ok &&
+      view.shown?.tick === selected.lastTick &&
+      !(wantedBase(view) && !marks)
+    ) {
+      followed = selected;
+      follow(selected);
+    }
   }
 
   let drawnFocus = session.focus.get().focusedCell;
-  session.subscribe(draw);
+  let drawnSelected = session.focus.get().selected;
+  session.subscribe(view => {
+    const next = [view.shown, view.mode, view.branchId, session.switching()];
+    if (next.some((v, i) => v !== drawn[i])) {
+      draw();
+    } else {
+      // The request itself: keep the cells, only show that an answer is awaited.
+      setGhostLoading(target, view.freshness === 'loading');
+    }
+  });
   // Hover and selection changes do not touch the cells; only the focused cell does.
   session.focus.subscribe(f => {
-    if (f.focusedCell !== drawnFocus) {
+    if (f.focusedCell !== drawnFocus || f.selected !== drawnSelected) {
       drawnFocus = f.focusedCell;
+      drawnSelected = f.selected;
       draw();
     }
   });
@@ -685,19 +1159,14 @@ export function createGhost(
     const view = session.view();
     const ok =
       view.shown?.result.status === 'ok' ? view.shown.result.state : undefined;
-    const wanted = baseTick(
-      session.focus.get().diffBase,
-      view,
-      entries,
-      diffs?.mode ?? 'grouped'
-    );
+    const wanted = wantedBase(view);
     if (
       diffs &&
       ok &&
-      wanted !== undefined &&
-      !diffs.cache.peek(view.branchId, wanted)
+      wanted?.tick !== undefined &&
+      !diffs.cache.peek(view.branchId, wanted.tick)
     ) {
-      void diffs.cache.load(view.branchId, wanted).then(draw);
+      void diffs.cache.load(view.branchId, wanted.tick).then(draw);
     } else {
       draw();
     }
@@ -705,7 +1174,17 @@ export function createGhost(
   draw();
   return {
     setEntries(next) {
+      const same =
+        next.length === entries.length &&
+        next[next.length - 1]?.tick === entries[entries.length - 1]?.tick;
       entries = next;
+      if (!same) {
+        draw();
+      }
+    },
+    refresh: draw,
+    show() {
+      followed = undefined;
       draw();
     }
   };

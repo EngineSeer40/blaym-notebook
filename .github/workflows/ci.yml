@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+        with:
+          path: blaym-notebook
+
+      # The root uv workspace points blaym-notebook-types at ../blaym-notebook-types.
+      - name: Check out the contracts repo beside it
+        uses: actions/checkout@v4
+        with:
+          repository: EngineSeer40/blaym-notebook-types
+          path: blaym-notebook-types
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Python packages
+        working-directory: blaym-notebook
+        run: |
+          uv sync
+          # build.sh builds with `uv build --offline`: put the build backend in the uv cache first.
+          uv pip install hatchling
+
+      - name: Install JavaScript packages
+        working-directory: blaym-notebook
+        run: yarn install --frozen-lockfile
+
+      - name: Python tests (default run, not slow)
+        working-directory: blaym-notebook
+        run: uv run pytest -q
+
+      - name: core/ts typecheck and tests
+        working-directory: blaym-notebook/core/ts
+        run: |
+          npx tsc --noEmit
+          npx jest
+
+      - name: jupyter typecheck and tests
+        working-directory: blaym-notebook/jupyter
+        run: |
+          npx tsc --noEmit
+          npx jest
+
+      - name: Build the release packages
+        working-directory: blaym-notebook
+        env:
+          UV_OFFLINE: "0"
+        run: scripts/release/build.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: blaym-notebook/dist/
+          if-no-files-found: error

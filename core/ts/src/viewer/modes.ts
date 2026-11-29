@@ -1,14 +1,15 @@
 /**
  * View modes: pure functions from the timeline index to the version list's
- * items. "grouped" is the default: a run is one item, a structural change or an
- * edge is one item, and consecutive edits to one cell merge. "every" lists every
- * timeline entry. "sessions" is one item per working session (see `sessions`).
+ * items. "grouped" is the default and lists points: a run (with its outputs) is
+ * one item, a structural change or an edge is one item, and one cell's typing
+ * merges until a pause. Snapshots, metadata changes and unfinished runs make no
+ * item. "sessions" is one item per working session (see `sessions`).
  */
 import type { AuthorConfidence, AuthorHint } from 'blaym-notebook-types';
 import type { ContextEntry } from './context';
 import type { CellNamer } from './cellname';
 
-export type VersionMode = 'grouped' | 'every' | 'sessions';
+export type VersionMode = 'grouped' | 'sessions';
 
 /** One changed cell of an item: where it sits (0 to 1 along the notebook) and how it changed. */
 export interface ChangeMark {
@@ -108,12 +109,11 @@ const CELL_VERB: Record<string, string> = {
   type: 'changed type of'
 };
 
-const KNOWN = new Set([
-  'edit',
-  ...RUN_KINDS,
-  ...OUTPUT_KINDS,
-  ...Object.keys(TEXT)
-]);
+/** Typing in one cell by one author ends a point after this long without a change. */
+export const EDIT_PAUSE_MS = 3000;
+
+/** Entries that make no item of their own. */
+const HIDDEN_KINDS = new Set(['snapshot', 'kernel_start', 'other']);
 
 function itemOf(e: ContextEntry): VersionItem {
   const item: VersionItem = {
@@ -138,8 +138,11 @@ function itemOf(e: ContextEntry): VersionItem {
 function extend(item: VersionItem, e: ContextEntry): void {
   item.lastTick = e.tick;
   item.timeMs = e.timeMs;
-  item.author = e.author;
-  item.confidence = e.confidence;
+  // An unknown step never overwrites a known author.
+  if (e.author !== 'unknown' || item.author === 'unknown') {
+    item.author = e.author;
+    item.confidence = e.confidence;
+  }
   item.count += 1;
   addMark(item, e);
   if (e.cellId && !item.cells.includes(e.cellId)) {
@@ -153,17 +156,9 @@ function extend(item: VersionItem, e: ContextEntry): void {
   }
 }
 
-const RUN_STEP: Record<string, string> = {
-  run_started: 'run started',
-  run_ok: 'run finished',
-  run_error: 'run failed',
-  run_interrupted: 'run interrupted'
-};
-
 function summarise(
   item: VersionItem,
   lastKind: string,
-  single: boolean,
   name: CellNamer
 ): string {
   const id = item.cells[0];
@@ -173,9 +168,6 @@ function summarise(
   if (item.kind === 'edit') {
     const n = item.count > 1 ? ` (${item.count} edits)` : '';
     return cell ? `edited ${cell}${n}` : `edited a cell${n}`;
-  }
-  if (single && RUN_KINDS.has(item.kind)) {
-    return cell ? `${RUN_STEP[item.kind]} (${cell})` : RUN_STEP[item.kind];
   }
   if (RUN_KINDS.has(item.kind)) {
     const target = cell ? `ran ${cell}` : 'ran a cell';
@@ -210,11 +202,31 @@ export function appendEntries(
   return { entries, gap: false };
 }
 
+/**
+ * Drops recording gaps where nothing could have been lost. The index carries no gap reason, so the test is the state: a gap stays only while it is still open (nothing after it) or when a change from outside Jupyter is the next thing recorded; a restart, a branch switch or Blaym's own start-up leaves no such change and makes no point.
+ */
+export function withoutQuietGaps(
+  index: readonly ContextEntry[]
+): readonly ContextEntry[] {
+  const out: ContextEntry[] = [];
+  index.forEach((e, i) => {
+    if (e.kind === 'gap') {
+      const next = index.slice(i + 1).find(x => !HIDDEN_KINDS.has(x.kind));
+      if (next && next.kind !== 'outside') {
+        return;
+      }
+    }
+    out.push(e);
+  });
+  return out;
+}
+
 /** The list's items in time order (oldest first); the list renders them newest first. */
 export function versions(
-  index: readonly ContextEntry[],
+  allEntries: readonly ContextEntry[],
   options: { mode: VersionMode; cellName?: CellNamer }
 ): VersionItem[] {
+  const index = withoutQuietGaps(allEntries);
   if (options.mode === 'sessions') {
     return sessions(index);
   }
@@ -226,14 +238,19 @@ export function versions(
   };
   const runItems = new Map<string, VersionItem>();
   for (const e of index) {
-    if (options.mode === 'every') {
-      push(itemOf(e), e.kind);
+    const last = items[items.length - 1];
+    if (HIDDEN_KINDS.has(e.kind)) {
       continue;
     }
-    const last = items[items.length - 1];
     if (e.kind === 'edit' && last && last.kind === 'edit') {
       const sameCell = e.cellId !== null && last.cells[0] === e.cellId;
-      if (sameCell) {
+      if (
+        sameCell &&
+        (last.author === e.author ||
+          last.author === 'unknown' ||
+          e.author === 'unknown') &&
+        e.timeMs - last.timeMs <= EDIT_PAUSE_MS
+      ) {
         extend(last, e);
         continue;
       }
@@ -247,24 +264,32 @@ export function versions(
       }
       continue;
     }
+    if (OUTPUT_KINDS.has(e.kind) && !e.runId) {
+      // A lone output joins the point before it, if there is one.
+      // Only its tick joins: the point keeps its author, time and count, so a
+      // following edit splits or merges as if the output were not there.
+      if (last) {
+        last.lastTick = e.tick;
+      }
+      continue;
+    }
     const item = itemOf(e);
     if (isRun && e.runId) {
       runItems.set(e.runId, item);
     }
     push(item, e.kind);
   }
+  const name = options.cellName ?? (id => `cell ${id}`);
+  const shown: VersionItem[] = [];
   items.forEach((item, i) => {
-    item.summary = summarise(
-      item,
-      kinds[i],
-      options.mode === 'every',
-      options.cellName ?? (id => `cell ${id}`)
-    );
-    if (options.mode === 'every' && !KNOWN.has(item.kind)) {
-      item.summary = `unknown: ${item.kind}`;
+    // A run still going has no finish yet, so it is not a point.
+    if (item.kind === 'run_started') {
+      return;
     }
+    item.summary = summarise(item, kinds[i], name);
+    shown.push(item);
   });
-  return items;
+  return shown;
 }
 
 /** More than this with nothing recorded ends a session. */

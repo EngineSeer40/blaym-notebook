@@ -62,6 +62,34 @@ def test_every_create_branch_refusal_reason():
     assert rig.stored() == stored  # no refusal wrote anything
 
 
+def test_rename_branch_overlays_names_and_keeps_history():
+    from blaym_notebook_types import OutlineRequest, RenameBranchRequest
+    rig, s, ids = setup()
+    root = ids["main"]
+    child = create(rig, root, 1).branch.branchId
+    stored = list(rig.stored())
+
+    def rename(r, branch, name):
+        return r.service.rename_branch(TOKEN, RenameBranchRequest(explorationId=rig.exp, branchId=branch, name=name)).root
+
+    def names(r):
+        out = r.service.outline(TOKEN, OutlineRequest(explorationId=rig.exp))
+        return {b.branchId: b.name for b in out.branches}
+
+    assert rename(rig, root, "  base  ").name == "base"
+    assert rename(rig, child, "first").status == "ok"
+    assert rename(rig, child, "second").name == "second"  # the latest wins
+    assert names(rig) == {root: "base", child: "second"}
+    assert names(fresh_service(rig)) == {root: "base", child: "second"}  # kept in the store
+    assert rename(rig, "nope", "x").reason == "unknown_branch"
+    assert rename(rig, child, "   ").reason == "invalid_name"
+    assert rename(rig, child, "x" * 81).reason == "invalid_name"
+    assert rename(rig, child, "x" * 80).status == "ok"
+    assert rig.service.rename_branch("wrong", RenameBranchRequest(
+        explorationId=rig.exp, branchId=child, name="x")).root.reason == "unauthorized"
+    assert rig.stored() == stored  # a rename is not an event
+
+
 def test_hole_and_unrebuildable_moments():
     import json
     from blaym_notebook.ports.events import canonical_event_json

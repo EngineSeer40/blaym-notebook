@@ -8,6 +8,8 @@ import type { Session } from './session';
 export interface Timelines {
   /** Brings every branch's entries up to date. At most one run goes at a time; a call that arrives meanwhile makes one more run after it. */
   sync(): Promise<void>;
+  /** Reads the outline again (a rename changes names, not ticks). */
+  refreshOutline(): Promise<void>;
   /** The entries of the viewed branch's line (ancestors up to its branch point, then its own), oldest first. */
   viewed(): ContextEntry[];
   /** The branches the outline names, for the tree's lanes; empty before the first outline. */
@@ -26,6 +28,8 @@ export interface TimelinesOptions {
 export function createTimelines(o: TimelinesOptions): Timelines {
   const lines = new Map<string, ContextEntry[]>();
   let outline: HistoryOutline | undefined;
+  /** Counts the explicit re-reads, so an older read in flight does not overwrite a newer one. */
+  let outlineReads = 0;
   let syncing: Promise<void> | undefined;
   let syncAgain = false;
   /** Per branch, the own ticks the outline listed when its line was last fetched, and the branch that was active then. */
@@ -94,8 +98,15 @@ export function createTimelines(o: TimelinesOptions): Timelines {
       (tip !== undefined && tip > outline.highestTick) ||
       (viewedId && !outline.branches.some(b => b.branchId === viewedId))
     ) {
+      const mark = outlineReads;
       try {
-        outline = await o.client.outline({ explorationId: o.explorationId });
+        const read = await o.client.outline({
+          explorationId: o.explorationId
+        });
+        // A rename's read that finished meanwhile is newer than this one.
+        if (mark === outlineReads || !outline) {
+          outline = read;
+        }
       } catch {
         // Tried again on the next sync.
       }
@@ -137,6 +148,14 @@ export function createTimelines(o: TimelinesOptions): Timelines {
     },
     viewed() {
       return lines.get(o.session.view().branchId) ?? [];
+    },
+    async refreshOutline() {
+      try {
+        outline = await o.client.outline({ explorationId: o.explorationId });
+        outlineReads += 1;
+      } catch {
+        // The old names stay until the next read.
+      }
     },
     branches() {
       return outline?.branches ?? [];
