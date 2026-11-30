@@ -61,6 +61,8 @@ const FAR = 40;
 const ZOOM_BUTTON = 1.5;
 /** A held arrow steps this many times a second. */
 const KEY_RATE = 30;
+/** A held arrow waits this long (milliseconds) before it starts repeating, like OS key repeat. */
+const KEY_REPEAT_DELAY_MS = 400;
 const LEGEND_ICON = 22;
 /** A requested step counts as in flight for this long, in milliseconds. */
 const IN_FLIGHT = 600;
@@ -921,8 +923,10 @@ export function createTree(
   // Keys, anywhere on the page but in a text field: Up and Down one point on the viewed line (a held key repeats on the tree's own timer), Home and End its ends, Escape back to now.
   let keyDir: 1 | -1 | 0 = 0;
   let keyTimer = 0;
+  let keyDelay = 0;
   const stopKey = () => {
     keyDir = 0;
+    window.clearTimeout(keyDelay);
     window.clearInterval(keyTimer);
   };
   const inField = (t: EventTarget | null) =>
@@ -952,7 +956,9 @@ export function createTree(
       stopKey();
       keyDir = dir;
       stepTick(dir);
-      keyTimer = window.setInterval(() => stepTick(dir), 1000 / KEY_RATE);
+      keyDelay = window.setTimeout(() => {
+        keyTimer = window.setInterval(() => stepTick(dir), 1000 / KEY_RATE);
+      }, KEY_REPEAT_DELAY_MS);
     } else if (ev.key === 'Home' || ev.key === 'End') {
       ev.preventDefault();
       const tick = ev.key === 'Home' ? ticks[ticks.length - 1] : ticks[0];

@@ -24,7 +24,7 @@ Requirements: Python 3.11 or newer, JupyterLab 4 or newer (or Notebook 7).
 
 ## Turn recording on
 
-Recording is switched on for each notebook. Open the notebook and click **Blaym: off** in the status bar at the bottom of the window. It changes to **Blaym: recording**. Click it again to switch recording off for that notebook.
+Recording is switched on for each notebook. Open the notebook and use the switch next to **Blaym** in the status bar at the bottom of the window (on is coloured, off is grey). Switch it again to stop recording that notebook. The **History** button beside it opens the history. To record every notebook you open without a click, turn on "Record notebooks automatically" in Settings, under Blaym for Jupyter; a notebook you have switched off stays off.
 
 If another tab or window is already recording the same notebook, the status bar says so and offers **record here** to move recording to the tab you are in.
 

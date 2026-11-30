@@ -11,3 +11,4 @@ export {
   THEME_TOKENS
 } from './viewer/tokens';
 export type { ThemeToken } from './viewer/tokens';
+export * from './logo';

@@ -11,10 +11,8 @@ import {
 } from '@jupyterlab/apputils';
 import { INotebookTracker } from '@jupyterlab/notebook';
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
-import { IStatusBar } from '@jupyterlab/statusbar';
-import type { ISignal } from '@lumino/signaling';
-import { Widget } from '@lumino/widgets';
 import type { MetadataPolicy } from 'blaym-notebook-core';
+import type { NotebookStatus } from 'blaym-notebook-types';
 import type { Clock, Ids, Scheduler } from 'blaym-notebook-core';
 import { WebLocksElection } from './election';
 import { metadataPolicy as policy } from 'blaym-notebook-core';
@@ -25,34 +23,15 @@ import type { HistoryPanel } from './history';
 import { LiveSettings } from './settings';
 import type { SettingsLike } from './settings';
 import { createSignals } from './signals';
+import { StatusPill } from './pill';
 import { NotebookPresenter, toggleTarget } from './status';
-import type { Described, Notifier } from './status';
+import type { Notifier } from './status';
 import { ServerTransport } from './transport';
 import { BranchSwitch, ServiceTarget } from './switch';
 import type { SwitchResult, SwitchShared } from './switch';
 
 const TOGGLE = 'blaym-jupyter:toggle-recording';
 const RECORD_HERE = 'blaym-jupyter:record-here';
-
-/** A small text widget that shows a state (status bar item and toolbar toggle). */
-class StateWidget extends Widget {
-  constructor(tag: 'span' | 'button', cls: string) {
-    super({ node: document.createElement(tag) });
-    this.addClass(cls);
-    this.node.dataset.blaymState = 'starting';
-    this.node.textContent = 'Blaym: starting';
-  }
-
-  render(d?: Described): void {
-    if (!d) {
-      return;
-    }
-    this.node.dataset.blaymState = d.key;
-    this.node.textContent = d.label;
-    this.node.title = d.tooltip;
-    this.node.style.cursor = d.recordHere ? 'pointer' : '';
-  }
-}
 
 const notifier: Notifier = {
   notify: (severity, text) => {
@@ -85,12 +64,11 @@ export const plugin: JupyterFrontEndPlugin<void> = {
   description: 'History, replay and branching for Jupyter notebooks',
   autoStart: true,
   requires: [INotebookTracker],
-  optional: [ISettingRegistry, IStatusBar, ICommandPalette, IThemeManager],
+  optional: [ISettingRegistry, ICommandPalette, IThemeManager],
   activate: async (
     app: JupyterFrontEnd,
     tracker: INotebookTracker,
     registry: ISettingRegistry | null,
-    statusBar: IStatusBar | null,
     palette: ICommandPalette | null,
     themeManager: IThemeManager | null
   ) => {
@@ -101,25 +79,12 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       source = undefined;
     }
     const live = new LiveSettings(source);
-    const statusItem = new StateWidget('span', 'blaym-status');
     const presenters = new Map<PanelLike, NotebookPresenter>();
+    /** Notebooks that have a history (something recorded, or recording now). */
+    const hasHistory = new Map<PanelLike, boolean>();
     const notebookIds = new Map<PanelLike, string>();
     const current = (): PanelLike | null =>
       tracker.currentWidget as unknown as PanelLike | null;
-    statusBar?.registerStatusItem('blaym-jupyter:status', {
-      item: statusItem,
-      align: 'left',
-      rank: 900,
-      isActive: () => !!tracker.currentWidget,
-      activeStateChanged: tracker.currentChanged as unknown as ISignal<
-        unknown,
-        void
-      >
-    });
-    tracker.currentChanged.connect(() => {
-      const p = current();
-      statusItem.render(p ? presenters.get(p)?.described : undefined);
-    });
     const recordHere = async (panel?: PanelLike | null): Promise<void> => {
       const o = panel ? observers.get(panel) : undefined;
       await o?.recordHere();
@@ -131,9 +96,6 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         return !!p && !!presenters.get(p)?.described?.recordHere;
       },
       execute: () => recordHere(current())
-    });
-    statusItem.node.addEventListener('click', () => {
-      void app.commands.execute(RECORD_HERE);
     });
     app.commands.addCommand(TOGGLE, {
       label: 'Toggle Blaym recording for this notebook',
@@ -287,37 +249,69 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       signals: createSignals(app)
     };
     const watch = (panel: PanelLike & { disposed?: unknown }): void => {
-      const button = new StateWidget('button', 'blaym-toggle');
-      const presenter = new NotebookPresenter(notifier, d => {
-        button.render(d);
-        history.recorderChanged(panel as unknown as HistoryPanel, d);
-        if (current() === panel) {
-          statusItem.render(d);
+      const toggle = async (): Promise<void> => {
+        const o = observers.get(panel);
+        const target = o ? toggleTarget(o.currentState) : undefined;
+        if (o && target !== undefined) {
+          await o.setRecording(target);
         }
+      };
+      // The pill sits in each notebook's toolbar (JupyterLab and Notebook 7).
+      const toolbarPill = new StatusPill({
+        toggle: () => void toggle(),
+        history: () => history.show(panel as unknown as HistoryPanel),
+        recordHere: () => void recordHere(panel)
+      });
+      let lastStatus: NotebookStatus | undefined;
+      /** The first settled state is when "record by default" applies, once. */
+      let decided = false;
+      const presenter = new NotebookPresenter(notifier, d => {
+        if (d.key === 'recording') {
+          hasHistory.set(panel, true);
+        }
+        toolbarPill.render(d, !!hasHistory.get(panel));
+        history.recorderChanged(panel as unknown as HistoryPanel, d);
       });
       presenters.set(panel, presenter);
       const observer = new NotebookObserver(panel, {
         ...deps,
         election: new WebLocksElection(),
         switching: () => switching.has(panel),
-        onState: s => presenter.onState(s),
+        onState: s => {
+          presenter.onState(s);
+          if (s.kind === 'starting' || decided) {
+            return;
+          }
+          decided = true;
+          // never recorded (no history yet) and still off: an explicit off has a history and stays off
+          if (
+            s.kind === 'off' &&
+            live.current.recordByDefault &&
+            lastStatus?.active &&
+            Object.keys(lastStatus.cellRevisions).length === 0
+          ) {
+            void observers.get(panel)?.setRecording(true);
+          }
+        },
         onStatus: s => {
+          lastStatus = s;
           notebookIds.set(panel, s.notebookId);
+          if (Object.keys(s.cellRevisions).length > 0) {
+            hasHistory.set(panel, true);
+          }
           presenter.onStatus(s);
         }
       });
       observers.set(panel, observer);
-      button.node.addEventListener('click', () => {
-        void (presenter.described?.recordHere
-          ? recordHere(panel)
-          : app.commands.execute(TOGGLE));
-      });
-      (
-        panel as unknown as {
-          toolbar?: { insertItem(i: number, n: string, w: Widget): boolean };
-        }
-      ).toolbar?.insertItem(11, 'blaym-recording', button);
-      history.addButton(panel as unknown as HistoryPanel);
+      {
+        (
+          panel as unknown as {
+            toolbar?: {
+              insertItem(i: number, n: string, w: StatusPill): boolean;
+            };
+          }
+        ).toolbar?.insertItem(11, 'blaym-recording', toolbarPill);
+      }
       panel.context.sessionContext.statusChanged?.connect((_, status) =>
         presenter.onKernelStatus(String(status))
       );
@@ -325,6 +319,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         observers.delete(panel);
         presenters.delete(panel);
         notebookIds.delete(panel);
+        hasHistory.delete(panel);
       });
       void observer.start();
     };

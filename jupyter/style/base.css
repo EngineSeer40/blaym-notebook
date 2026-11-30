@@ -4,27 +4,111 @@
     https://jupyterlab.readthedocs.io/en/stable/developer/css.html
 */
 
-.blaym-status,
-.blaym-toggle {
-  font-size: var(--jp-ui-font-size1);
+/* The status item: [logo] Blaym [switch] | History, one pill. */
+.blaym-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 0 6px;
+  font-size: var(--jp-ui-font-size1);
+  color: var(--jp-ui-font-color1);
 }
 
-.blaym-toggle {
+.blaym-logo {
+  flex: none;
+  color: var(--jp-ui-font-color1);
+}
+
+.blaym-name {
+  font-weight: 500;
+}
+
+.blaym-note {
+  color: var(--jp-ui-font-color2);
+}
+
+.blaym-note:empty {
+  display: none;
+}
+
+.blaym-pill[data-blaym-state='problem'] .blaym-note,
+.blaym-pill[data-blaym-state='paused'] .blaym-note {
+  color: var(--jp-error-color1);
+}
+
+/* the switch: grey with the knob left when off, accent with the knob right when on */
+.blaym-pill .blaym-toggle {
+  position: relative;
+  flex: none;
+  width: 26px;
+  height: 14px;
+  padding: 0;
   border: none;
+  border-radius: 7px;
+  background: var(--jp-layout-color3);
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.blaym-pill .blaym-toggle[aria-checked='true'] {
+  background: var(--jp-brand-color1);
+}
+
+.blaym-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--jp-ui-inverse-font-color1, #fff);
+  transition: transform 150ms ease;
+}
+
+.blaym-toggle[aria-checked='true'] .blaym-knob {
+  transform: translateX(12px);
+}
+
+.blaym-pill .blaym-toggle:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.blaym-pill .blaym-toggle:focus-visible,
+.blaym-pill .blaym-history-button:focus-visible,
+.blaym-pill .blaym-record-here:focus-visible {
+  outline: 2px solid var(--jp-brand-color1);
+  outline-offset: 1px;
+}
+
+.blaym-pill .blaym-history-button,
+.blaym-pill .blaym-record-here {
+  height: 18px;
+  padding: 0 8px;
+  border: 1px solid var(--jp-border-color2);
+  border-radius: 3px;
   background: transparent;
   color: var(--jp-ui-font-color1);
+  font: inherit;
   cursor: pointer;
 }
 
-.blaym-status[data-blaym-state='recording'],
-.blaym-toggle[data-blaym-state='recording'] {
-  color: var(--jp-success-color1);
+/* joined to the switch: the History button sits flush against it */
+.blaym-pill .blaym-history-button {
+  margin-left: -4px;
+  border-radius: 0 9px 9px 0;
 }
 
-.blaym-status[data-blaym-state='problem'],
-.blaym-status[data-blaym-state='paused'],
-.blaym-toggle[data-blaym-state='problem'],
-.blaym-toggle[data-blaym-state='paused'] {
-  color: var(--jp-error-color1);
+.blaym-pill .blaym-history-button:hover:not(:disabled),
+.blaym-pill .blaym-record-here:hover {
+  background: var(--jp-layout-color2);
+}
+
+.blaym-pill .blaym-history-button.blaym-muted {
+  color: var(--jp-ui-font-color2);
+}
+
+.blaym-pill .blaym-history-button:disabled {
+  color: var(--jp-ui-font-color3);
+  cursor: default;
 }

@@ -44,6 +44,14 @@ body {
   white-space: nowrap;
 }
 
+.bv-logo {
+  flex: none;
+  margin-left: auto;
+  color: var(--bv-fg);
+  opacity: 0.7;
+  pointer-events: none;
+}
+
 .bv-notebook-icon {
   flex: none;
   fill: none;

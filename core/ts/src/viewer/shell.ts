@@ -7,6 +7,7 @@
  * Every part reads only its inputs and the theme tokens.
  */
 import { renderIcon } from './icons';
+import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from '../logo';
 import type { VersionMode } from './modes';
 
 export type ShellStatus = 'live' | 'ghost' | 'catchingUp' | 'disconnected';
@@ -82,7 +83,7 @@ function notebookIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
   svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
+  svg.setAttribute('height', '21');
   svg.setAttribute('class', 'bv-notebook-icon');
   svg.setAttribute('aria-hidden', 'true');
   const d =
@@ -90,6 +91,28 @@ function notebookIcon(): SVGSVGElement {
   const p = document.createElementNS(SVG_NS, 'path');
   p.setAttribute('d', d);
   svg.append(p);
+  return svg;
+}
+
+/** The Blaym mark at the header's right: low contrast, not interactive. */
+function logoMark(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', LOGO_VIEWBOX);
+  svg.setAttribute('height', '21');
+  svg.setAttribute('width', '9');
+  svg.setAttribute('class', 'bv-logo');
+  svg.setAttribute('role', 'img');
+  const title = document.createElementNS(SVG_NS, 'title');
+  title.textContent = 'Blaym';
+  const g = document.createElementNS(SVG_NS, 'g');
+  g.setAttribute('transform', `translate(${LOGO_OFFSET})`);
+  for (const { d, fill } of LOGO_PATHS) {
+    const p = document.createElementNS(SVG_NS, 'path');
+    p.setAttribute('d', d);
+    p.setAttribute('fill', fill);
+    g.append(p);
+  }
+  svg.append(title, g);
   return svg;
 }
 
@@ -136,7 +159,7 @@ export function createShell(root: HTMLElement): Shell {
       searched('');
     }
   });
-  header.append(name, status, recorder);
+  header.append(name, status, recorder, logoMark());
   const toolbar = div('bv-toolbar');
   const branches = div('bv-toolbar-branches');
   const grouping = div('bv-segmented');

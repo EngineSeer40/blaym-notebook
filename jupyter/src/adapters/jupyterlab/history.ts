@@ -1,9 +1,5 @@
 import type { JupyterFrontEnd } from '@jupyterlab/application';
-import {
-  MainAreaWidget,
-  Notification,
-  ToolbarButton
-} from '@jupyterlab/apputils';
+import { MainAreaWidget, Notification } from '@jupyterlab/apputils';
 import type { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { INotebookTracker } from '@jupyterlab/notebook';
@@ -92,22 +88,6 @@ export class HistoryViews {
       execute: () => this.show()
     });
     palette?.addItem({ command: SHOW_HISTORY, category: 'Blaym' });
-  }
-
-  /** A toolbar button for one notebook panel, next to the recording toggle. */
-  addButton(panel: HistoryPanel & { toolbar?: Widget }): void {
-    const toolbar = panel.toolbar as unknown as
-      { insertItem(i: number, n: string, w: Widget): boolean } | undefined;
-    toolbar?.insertItem(
-      12,
-      'blaym-history',
-      new ToolbarButton({
-        label: 'History',
-        tooltip: 'Blaym: show history',
-        className: 'blaym-history-button',
-        onClick: () => this.show(panel)
-      })
-    );
   }
 
   /** The recording state of a notebook changed: tell the viewer pages that asked. */

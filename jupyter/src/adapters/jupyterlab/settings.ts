@@ -5,16 +5,19 @@ export interface BlaymSettings {
   typingPauseMs: number;
   typingMaxMs: number;
   heartbeatMs: number;
+  /** A notebook with no Blaym history yet starts recording when opened. */
+  recordByDefault: boolean;
 }
 
 export const DEFAULT_SETTINGS: BlaymSettings = {
   typingPauseMs: 800,
   typingMaxMs: 5000,
-  heartbeatMs: 15000
+  heartbeatMs: 15000,
+  recordByDefault: false
 };
 
 /** Settings that are waits or intervals: 0 would loop tightly, so it falls back to the default. */
-const INTERVALS = new Set<keyof BlaymSettings>([
+const INTERVALS = new Set<string>([
   'typingPauseMs',
   'typingMaxMs',
   'heartbeatMs'
@@ -61,7 +64,10 @@ export class LiveSettings {
 
   private load(composite: Record<string, unknown>): void {
     const next = { ...DEFAULT_SETTINGS };
-    (Object.keys(next) as Array<keyof BlaymSettings>).forEach(key => {
+    if (typeof composite.recordByDefault === 'boolean') {
+      next.recordByDefault = composite.recordByDefault;
+    }
+    (['typingPauseMs', 'typingMaxMs', 'heartbeatMs'] as const).forEach(key => {
       const v = composite[key];
       const min = INTERVALS.has(key) ? 1 : 0;
       if (typeof v === 'number' && Number.isFinite(v) && v >= min) {

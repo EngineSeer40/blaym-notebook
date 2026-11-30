@@ -4,6 +4,12 @@
   "description": "Recording settings. They apply when a notebook is next opened.",
   "type": "object",
   "properties": {
+    "recordByDefault": {
+      "type": "boolean",
+      "title": "Record notebooks automatically",
+      "description": "When on, a notebook that Blaym has no history for starts recording as soon as it is opened. A notebook you have switched off stays off.",
+      "default": false
+    },
     "typingPauseMs": {
       "type": "integer",
       "title": "Typing pause (ms)",
