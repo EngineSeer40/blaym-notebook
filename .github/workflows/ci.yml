@@ -45,7 +45,7 @@ jobs:
 
       - name: Install JavaScript packages
         working-directory: blaym-notebook
-        run: yarn install --frozen-lockfile
+        run: uv run jlpm install --immutable
 
       - name: Python tests (default run, not slow)
         working-directory: blaym-notebook

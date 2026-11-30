@@ -40,7 +40,7 @@ jobs:
         run: |
           uv sync
           uv pip install hatchling
-          yarn install --frozen-lockfile
+          uv run jlpm install --immutable
 
       - name: Build the release packages
         working-directory: blaym-notebook
