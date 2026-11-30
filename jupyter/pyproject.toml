@@ -26,8 +26,8 @@ classifiers = [
 ]
 dependencies = [
     "jupyter_server>=2.13.0,<3",
-    "blaym-notebook-types>=0.1,<0.2",
-    "blaym-notebook>=0.1,<0.2",
+    "blaym-notebook-types>=0.1.0a1,<0.2",
+    "blaym-notebook>=0.1.0a1,<0.2",
 ]
 dynamic = ["version", "description", "authors", "urls", "keywords"]
 

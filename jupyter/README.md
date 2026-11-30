@@ -2,7 +2,7 @@
 
 Blaym records a notebook session as it happens: every code change, whether made by a user or by AI, and every cell output. Later you can look back at any moment, see what the notebook and its outputs looked like, and get that state back. From any moment you can branch off and try something different. Everything stays on your own machine.
 
-This is an early release (0.1.0). It works in JupyterLab 4 and Notebook 7.
+This is an early release alpha (0.1.0a1). It works in JupyterLab 4 and Notebook 7.
 
 ## Install
 

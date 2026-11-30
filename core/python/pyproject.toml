@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blaym-notebook"
-version = "0.1.0"
+version = "0.1.0a1"
 description = "Editor-neutral core of Blaym for notebooks: history, store, service and recording"
 readme = "README.md"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-dependencies = ["blaym-notebook-types>=0.1,<0.2", "pydantic>=2", "watchdog>=3"]
+dependencies = ["blaym-notebook-types>=0.1.0a1,<0.2", "pydantic>=2", "watchdog>=3"]
 
 [project.urls]
 Homepage = "https://github.com/EngineSeer40/blaym-notebook"

@@ -30,6 +30,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Build the contracts package
+        working-directory: blaym-notebook-types
+        run: |
+          npm ci
+          npx tsc
+
       - name: Install Python packages
         working-directory: blaym-notebook
         run: |

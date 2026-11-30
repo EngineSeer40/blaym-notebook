@@ -1,6 +1,6 @@
 {
     "name": "blaym-notebook-core",
-    "version": "0.1.0",
+    "version": "0.1.0-alpha.1",
     "description": "Editor-neutral core of Blaym for notebooks: recording and navigation",
     "license": "MIT",
     "private": true,

@@ -1,6 +1,6 @@
 {
     "name": "blaym-jupyter",
-    "version": "0.1.0",
+    "version": "0.1.0-alpha.1",
     "description": "History, replay and branching for Jupyter notebooks",
     "keywords": [
         "jupyter",
