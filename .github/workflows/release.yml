@@ -62,30 +62,30 @@ jobs:
           path: publish/
           if-no-files-found: error
 
-    publish-core:
-        needs: build
-        runs-on: ubuntu-latest
-        environment: pypi
-        permissions:
-          id-token: write
-        steps:
-          - uses: actions/download-artifact@v4
-            with:
-              name: publish
-              path: all/
-          - run: mkdir dist && cp all/blaym_notebook-* dist/
-          - uses: pypa/gh-action-pypi-publish@release/v1
+  publish-core:
+      needs: build
+      runs-on: ubuntu-latest
+      environment: pypi
+      permissions:
+        id-token: write
+      steps:
+        - uses: actions/download-artifact@v4
+          with:
+            name: publish
+            path: all/
+        - run: mkdir dist && cp all/blaym_notebook-* dist/
+        - uses: pypa/gh-action-pypi-publish@release/v1
 
-      publish-jupyter:
-        needs: publish-core
-        runs-on: ubuntu-latest
-        environment: pypi-jupyter
-        permissions:
-          id-token: write
-        steps:
-          - uses: actions/download-artifact@v4
-            with:
-              name: publish
-              path: all/
-          - run: mkdir dist && cp all/blaym_jupyter-* dist/
-          - uses: pypa/gh-action-pypi-publish@release/v1
+  publish-jupyter:
+    needs: publish-core
+    runs-on: ubuntu-latest
+    environment: pypi-jupyter
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: all/
+      - run: mkdir dist && cp all/blaym_jupyter-* dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
