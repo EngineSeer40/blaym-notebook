@@ -1,0 +1,43 @@
+{
+  "jupyter.lab.shortcuts": [],
+  "title": "Blaym for Jupyter",
+  "description": "Recording settings. They apply when a notebook is next opened.",
+  "type": "object",
+  "properties": {
+    "recordByDefault": {
+      "type": "boolean",
+      "title": "Record notebooks automatically",
+      "description": "When on, a notebook that Blaym has no history for starts recording as soon as it is opened. A notebook you have switched off stays off.",
+      "default": false
+    },
+    "typingPauseMs": {
+      "type": "integer",
+      "title": "Typing pause (ms)",
+      "description": "A typing step ends after this much quiet. Applies when the notebook is next opened.",
+      "default": 800,
+      "minimum": 100
+    },
+    "typingMaxMs": {
+      "type": "integer",
+      "title": "Longest typing step (ms)",
+      "description": "A typing step also ends after this much continuous typing. Applies when the notebook is next opened.",
+      "default": 5000,
+      "minimum": 500
+    },
+    "heartbeatMs": {
+      "type": "integer",
+      "title": "Heartbeat (ms)",
+      "description": "How often the page tells the server that it is still recording. Applies when the notebook is next opened.",
+      "default": 15000,
+      "minimum": 1000
+    },
+    "viewerPlacement": {
+      "type": "string",
+      "title": "History view placement",
+      "description": "Where \"Blaym: show history\" opens the history: in a panel of JupyterLab, or in a separate window.",
+      "enum": ["panel", "window"],
+      "default": "panel"
+    }
+  },
+  "additionalProperties": false
+}

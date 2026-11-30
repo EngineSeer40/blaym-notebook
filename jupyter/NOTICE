@@ -1,0 +1,9 @@
+Blaym for Jupyter (blaym-jupyter, blaym-notebook)
+Copyright 2026 Gary Pate
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The prebuilt JupyterLab extension in blaym_jupyter/labextension bundles npm
+dependencies. Their names, versions and licences are listed in
+blaym_jupyter/labextension/static/third-party-licenses.json, written by the
+extension build.

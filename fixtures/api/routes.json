@@ -1,0 +1,159 @@
+{
+  "base": "blaym-jupyter/api",
+  "routes": [
+    {
+      "name": "ingest",
+      "method": "POST",
+      "path": "/ingest",
+      "request": "IngestRequest",
+      "response": "IngestResponse"
+    },
+    {
+      "name": "put_blob",
+      "method": "PUT",
+      "path": "/blobs/{explorationId}",
+      "request": "bytes",
+      "response": "PutBlobResponse"
+    },
+    {
+      "name": "prepare_outputs",
+      "method": "POST",
+      "path": "/outputs/prepare",
+      "request": "PrepareOutputsRequest",
+      "response": "PrepareOutputsResponse"
+    },
+    {
+      "name": "resolve_cell_revision",
+      "method": "POST",
+      "path": "/cells/revision",
+      "request": "ResolveCellRevisionRequest",
+      "response": "ResolveCellRevisionResponse"
+    },
+    {
+      "name": "register",
+      "method": "POST",
+      "path": "/notebooks/register",
+      "request": "NotebookRegistration",
+      "response": "NotebookStatus"
+    },
+    {
+      "name": "status",
+      "method": "GET",
+      "path": "/notebooks/{notebookId}/status",
+      "request": "query:instanceId",
+      "response": "NotebookStatus"
+    },
+    {
+      "name": "close",
+      "method": "POST",
+      "path": "/notebooks/close",
+      "request": "json:notebookId,instanceId",
+      "response": "none"
+    },
+    {
+      "name": "rename",
+      "method": "POST",
+      "path": "/notebooks/rename",
+      "request": "NotebookRenameRequest",
+      "response": "NotebookStatus"
+    },
+    {
+      "name": "save",
+      "method": "POST",
+      "path": "/notebooks/save",
+      "request": "NotebookSaveNotice",
+      "response": "none"
+    },
+    {
+      "name": "info",
+      "method": "GET",
+      "path": "/info",
+      "request": "none",
+      "response": "ServiceInfo"
+    },
+    {
+      "name": "state",
+      "method": "GET",
+      "path": "/state",
+      "request": "query:explorationId,branchId,tick",
+      "response": "RebuildResult"
+    },
+    {
+      "name": "outline",
+      "method": "GET",
+      "path": "/outline",
+      "request": "query:explorationId",
+      "response": "HistoryOutline"
+    },
+    {
+      "name": "events_since",
+      "method": "GET",
+      "path": "/events-since",
+      "request": "query:explorationId,branchId,afterTick",
+      "response": "EventsSinceResponse"
+    },
+    {
+      "name": "timeline",
+      "method": "GET",
+      "path": "/timeline",
+      "request": "query:explorationId,branchId,fromTick?,toTick?,limit?",
+      "response": "TimelineIndexResponse"
+    },
+    {
+      "name": "events_between",
+      "method": "GET",
+      "path": "/events-between",
+      "request": "query:explorationId,branchId,fromTick,toTick,maxEvents?",
+      "response": "EventsBetweenResponse"
+    },
+    {
+      "name": "search",
+      "method": "GET",
+      "path": "/search",
+      "request": "query:explorationId,query,kinds?,limit?",
+      "response": "SearchResponse"
+    },
+    {
+      "name": "create_branch",
+      "method": "POST",
+      "path": "/branches/create",
+      "request": "CreateBranchRequest",
+      "response": "CreateBranchResponse"
+    },
+    {
+      "name": "set_active_branch",
+      "method": "POST",
+      "path": "/branches/active",
+      "request": "SetActiveBranchRequest",
+      "response": "SetActiveBranchResponse"
+    },
+    {
+      "name": "rename_branch",
+      "method": "POST",
+      "path": "/branches/rename",
+      "request": "RenameBranchRequest",
+      "response": "RenameBranchResponse"
+    },
+    {
+      "name": "get_blob",
+      "method": "GET",
+      "path": "/blobs/{explorationId}/{contentHash}",
+      "request": "none",
+      "response": "bytes"
+    },
+    {
+      "name": "stream",
+      "method": "GET",
+      "path": "/stream",
+      "request": "query:explorationId,afterTick?",
+      "response": "event-stream"
+    },
+    {
+      "name": "viewer_asset",
+      "method": "GET",
+      "path": "/viewer/{name}",
+      "request": "none",
+      "response": "bytes"
+    }
+  ]
+}

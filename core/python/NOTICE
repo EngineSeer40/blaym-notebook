@@ -1,0 +1,10 @@
+Blaym for Jupyter (blaym-notebook)
+Copyright 2026 Gary Pate
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The history viewer page in blaym_notebook/viewer_static (viewer.js) is built from
+this project's own TypeScript and bundles D3 (https://d3js.org, version 7.9.2),
+Copyright 2010-2023 Mike Bostock, licensed under the ISC licence, together with
+its own D3 dependencies (ISC, BSD-3-Clause and similar permissive licences,
+see their packages on npm).

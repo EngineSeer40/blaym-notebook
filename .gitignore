@@ -7,13 +7,14 @@ node_modules/
 *.egg-info/
 .ipynb_checkpoints
 *.tsbuildinfo
-blaym_jupyter/labextension
+jupyter/blaym_jupyter/labextension
 # Version file is handled by hatchling
-blaym_jupyter/_version.py
+jupyter/blaym_jupyter/_version.py
+jupyter/ui-tests/node_modules
 
 # Integration tests
-ui-tests/test-results/
-ui-tests/playwright-report/
+jupyter/ui-tests/test-results/
+jupyter/ui-tests/playwright-report/
 
 # Created by https://www.gitignore.io/api/python
 # Edit at https://www.gitignore.io/?templates=python
@@ -129,7 +130,8 @@ dmypy.json
 
 # Blaym
 .venv/
-/blaym_jupyter/labextension
+dist/
+/jupyter/blaym_jupyter/labextension
 junit.xml
 
 # Local-only (agent config, internal docs, spikes) — never published
@@ -140,3 +142,14 @@ CLAUDE.md
 AGENT-ARCHITECTURE-HANDOFF.md
 docs/
 probes/
+
+# VS Code extension build output
+vscode/out/
+# Generated design-harness bundle
+core/ts/harness/harness.js
+
+# Viewer design harness and its recorded fixtures: local only (owner, 2026-11-28)
+core/ts/harness/
+core/ts/scripts/build-harness.js
+core/python/blaym_notebook/testing/viewer_fixtures.py
+fixtures/viewer/
