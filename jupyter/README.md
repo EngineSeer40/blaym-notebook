@@ -9,9 +9,9 @@ Currently in alpha release: JupyterLab 4 and Notebook 7.
 
 
 
-![Blaym history view in JupyterLab, showing two branches](https://raw.githubusercontent.com/EngineSeer40/blaym-notebook/master/jupyter/screenshot_change_tab.png)
+![Blaym history view in JupyterLab, showing two branches](https://raw.githubusercontent.com/EngineSeer40/blaym-notebook/master/jupyter/screenshot_change_tab.jpg)
 
-![Blaym history view in JupyterLab, showing two branches](https://raw.githubusercontent.com/EngineSeer40/blaym-notebook/master/jupyter/screenshot_tree_tab.png)
+![Blaym history view in JupyterLab, showing two branches](https://raw.githubusercontent.com/EngineSeer40/blaym-notebook/master/jupyter/screenshot_tree_tab.jpg)
 
 
 
