@@ -83,7 +83,9 @@ describe('tree layout', () => {
     const far = binsAt(t, 3).find(b => b.branchId === 'c')!;
     expect(far.count).toBe(5);
     expect(far.top).toBe('run_error');
-    expect(binsAt(t, 3).find(b => b.branchId === 'main')!.top).toBeNull();
+    // No zoom cut-off: a cluster of edits thins to its earliest, not to nothing.
+    const edits = binsAt(t, 3).find(b => b.branchId === 'main' && b.top)!;
+    expect([edits.top, edits.topMarker!.pos]).toEqual(['edit_start', 0]);
     expect(binsAt(t, 3).some(b => b.share === 1)).toBe(true);
     // At 1 pos per px the 42 px gap folds the branches and the chart into the failed run.
     const rows = rowsAt(t, 1, (e, key, name) => `${key} ${name}`);

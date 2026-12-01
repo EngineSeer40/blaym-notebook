@@ -255,7 +255,8 @@ export function createTree(
     }
     const kind = key === 'ai_edit' || key === 'edit_start' ? 'edit' : key;
     const label = LABELS[kind] ?? LABELS[entry.kind] ?? entry.kind;
-    return entry.cellId && /^(chart|table|run_error)$/.test(LABELS[kind] ? kind : entry.kind)
+    return entry.cellId &&
+      /^(chart|table|run_error)$/.test(LABELS[kind] ? kind : entry.kind)
       ? `${label} · ${nameCell(entry.cellId, entry.cellIndex)}`
       : label;
   };
@@ -380,7 +381,7 @@ export function createTree(
       const m = b.topMarker;
       // No icon at this zoom (or switched off): a small tick keeps the stop visible.
       if (!m || PLAIN.has(m.key) || hidden.has(iconKey(m.key))) {
-        if (b.count > 0 && !(m && PLAIN.has(m.key))) {
+        if (Object.keys(b.kinds).some(k => !PLAIN.has(k))) {
           tick(b, b.startPos);
           if (b.endPos !== b.startPos) {
             tick(b, b.endPos);
@@ -518,7 +519,7 @@ export function createTree(
 
   /** The bins and rows at the current zoom. */
   function relayout(): void {
-    bins = binsAt(layout, 1 / step);
+    bins = binsAt(layout, 1 / step, hidden);
     rows = rowsAt(layout, 1 / step, rowText);
   }
 
@@ -1002,6 +1003,7 @@ export function createTree(
         hidden.add(kind);
       }
       options.onHiddenChange?.([...hidden]);
+      relayout();
       invalidate();
     });
     const text = document.createElement('span');

@@ -14,9 +14,9 @@ export const ROW_GAP = 42;
 export const ROW_GAP_FAR = 66;
 /** A connector's curve is this long along the axis, in pixels, unless the first marker is nearer. */
 export const CONNECTOR_EXTENT = 44;
-/** One bin is about this many pixels long: a little more than a badge, so two badges on a lane never overlap. */
-export const BIN_PX = 24;
-/** Zoom levels in pos per pixel: at or below CLOSE everything shows, at or below MID charts, tables and prompts join. */
+/** The drawn badge's size in pixels: two badges on a lane nearer than this overlap. */
+export const BADGE_PX = 22;
+/** Zoom levels in pos per pixel, for the spacing of the text rows. */
 export const CLOSE = 0.15;
 export const MID = 1.5;
 
@@ -73,14 +73,6 @@ export const DRAWN_KINDS = PRIORITY.filter(
 );
 
 const CODE_KINDS = new Set(['edit', 'insert', 'delete', 'move', 'type']);
-const RARE = new Set(PRIORITY.slice(0, 5));
-const MID_KINDS = new Set([
-  ...RARE,
-  'chart',
-  'table',
-  'chat_prompt',
-  'ai_edit'
-]);
 const NOTABLE = new Set([
   'chat_prompt',
   'chart',
@@ -157,7 +149,7 @@ export interface TreeBin {
   endPos: number;
   count: number;
   kinds: Record<string, number>;
-  /** The most notable kind in the bin that the zoom still shows a badge for, null when none. */
+  /** The kind of the bin's badge, null for a tick-only bin. */
   top: string | null;
   /** The marker the badge stands for. */
   topMarker: TreeMarker | null;
@@ -379,40 +371,47 @@ export function detailAt(posPerPx: number): Detail {
   return posPerPx <= CLOSE ? 'close' : posPerPx <= MID ? 'mid' : 'far';
 }
 
-function shown(detail: Detail, key: string): boolean {
-  return detail === 'close' || (detail === 'mid' ? MID_KINDS : RARE).has(key);
-}
-
-/** Markers grouped per branch into bins about BIN_PX long at this zoom (pos per pixel); close in, one bin per marker. */
-export function binsAt(layout: TreeLayout, posPerPx: number): TreeBin[] {
-  const detail = detailAt(posPerPx);
-  const width = Math.max(1, Math.ceil(posPerPx * BIN_PX));
+/**
+ * A badge is dropped only when it would overlap another on its branch: the most
+ * notable kind takes the space first, and among equals the earliest. Every other
+ * marker joins the nearest badge it is under; the rest make tick-only bins.
+ */
+export function binsAt(
+  layout: TreeLayout,
+  posPerPx: number,
+  hidden: ReadonlySet<string> = new Set()
+): TreeBin[] {
+  const gap = posPerPx * BADGE_PX;
+  const badged = layout.markers
+    .filter(m => !PLAIN.has(m.key) && !hidden.has(iconKey(m.key)))
+    .sort(
+      (a, b) => rank(iconKey(a.key)) - rank(iconKey(b.key)) || a.pos - b.pos
+    );
+  // Per branch, the badges so far by pos, with their positions alongside for the search.
+  const lanes = new Map<string, { at: number[]; bins: TreeBin[] }>();
+  const chosen = new Set<TreeMarker>();
   const bins: TreeBin[] = [];
-  const open = new Map<string, TreeBin>();
-  const cells = new Map<TreeBin, number>();
-  for (const m of layout.markers) {
-    const cell = Math.floor(m.pos / width);
-    let bin = open.get(m.branchId);
-    if (!bin || cells.get(bin) !== cell) {
-      bin = {
-        branchId: m.branchId,
-        lane: m.lane,
-        startPos: m.pos,
-        endPos: m.pos,
-        count: 0,
-        kinds: {},
-        top: null,
-        topMarker: null,
-        aiKnown: 0,
-        aiGuess: 0,
-        share: 0
-      };
-      cells.set(bin, cell);
-      open.set(m.branchId, bin);
-      bins.push(bin);
-    }
+  const start = (m: TreeMarker, top: TreeMarker | null): TreeBin => {
+    const bin: TreeBin = {
+      branchId: m.branchId,
+      lane: m.lane,
+      startPos: m.pos,
+      endPos: m.pos,
+      count: 0,
+      kinds: {},
+      top: top?.key ?? null,
+      topMarker: top,
+      aiKnown: 0,
+      aiGuess: 0,
+      share: 0
+    };
+    bins.push(bin);
+    return bin;
+  };
+  const add = (bin: TreeBin, m: TreeMarker) => {
     bin.count++;
-    bin.endPos = m.pos;
+    bin.startPos = Math.min(bin.startPos, m.pos);
+    bin.endPos = Math.max(bin.endPos, m.pos);
     bin.kinds[m.key] = (bin.kinds[m.key] ?? 0) + 1;
     if (m.entry.author === 'ai') {
       if (m.entry.confidence === 'known') {
@@ -421,38 +420,52 @@ export function binsAt(layout: TreeLayout, posPerPx: number): TreeBin[] {
         bin.aiGuess++;
       }
     }
-    if (shown(detail, m.key) && (!bin.top || rank(m.key) < rank(bin.top))) {
-      bin.top = m.key;
-      bin.topMarker = m;
+  };
+  /** The badge on m's branch that m would overlap, the nearest one. */
+  const under = (m: TreeMarker): TreeBin | undefined => {
+    const lane = lanes.get(m.branchId);
+    if (!lane) {
+      return undefined;
     }
-  }
-  // Cell edges can leave two badges one position apart: fold neighbours whose badges are nearer than a bin into one.
-  const folded: TreeBin[] = [];
-  const last = new Map<string, TreeBin>();
-  for (const b of bins) {
-    const prev = last.get(b.branchId);
-    const a = prev?.topMarker;
-    const c = b.topMarker;
-    if (prev && a && c && c.pos - a.pos < width) {
-      prev.endPos = b.endPos;
-      prev.count += b.count;
-      prev.aiKnown += b.aiKnown;
-      prev.aiGuess += b.aiGuess;
-      for (const [k, n] of Object.entries(b.kinds)) {
-        prev.kinds[k] = (prev.kinds[k] ?? 0) + n;
+    const i = lowerBound(lane.at, m.pos);
+    let best: TreeBin | undefined;
+    let bestD = gap;
+    for (const j of [i - 1, i]) {
+      const d = Math.abs((lane.at[j] ?? Infinity) - m.pos);
+      if (d < bestD) {
+        best = lane.bins[j];
+        bestD = d;
       }
-      if (b.top && prev.top && rank(b.top) < rank(prev.top)) {
-        prev.top = b.top;
-        prev.topMarker = c;
-      }
+    }
+    return best;
+  };
+  for (const m of badged) {
+    if (under(m)) {
       continue;
     }
-    folded.push(b);
-    last.set(b.branchId, b);
+    let lane = lanes.get(m.branchId);
+    if (!lane) {
+      lanes.set(m.branchId, (lane = { at: [], bins: [] }));
+    }
+    const i = lowerBound(lane.at, m.pos);
+    lane.at.splice(i, 0, m.pos);
+    lane.bins.splice(i, 0, start(m, m));
+    chosen.add(m);
   }
-  const busiest = Math.max(1, ...folded.map(b => b.count));
-  folded.forEach(b => (b.share = b.count / busiest));
-  return folded;
+  const open = new Map<string, TreeBin>();
+  for (const m of layout.markers) {
+    let bin = under(m);
+    if (!bin) {
+      bin = open.get(m.branchId);
+      if (!bin || Math.abs(m.pos - bin.startPos) >= gap) {
+        open.set(m.branchId, (bin = start(m, null)));
+      }
+    }
+    add(bin, m);
+  }
+  const busiest = Math.max(1, ...bins.map(b => b.count));
+  bins.forEach(b => (b.share = b.count / busiest));
+  return bins;
 }
 
 /**

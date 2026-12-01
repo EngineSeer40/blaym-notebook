@@ -10,3 +10,10 @@ First release.
 - Secrets are hidden by common patterns before anything is stored.
 - Changes made to the notebook file from outside Jupyter are recorded as such.
 - Not yet: Jupyter AI chat recording, retry from a prompt, collaboration mode, Classic Notebook 6, JupyterHub and remote kernels.
+
+
+## 0.1.0a2
+
+- Minor fix to overlapping ikon behaviour in Tree view.
+- Updated readme with screenshots
+

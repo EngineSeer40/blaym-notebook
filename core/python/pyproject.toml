@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "blaym-notebook"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Editor-neutral core of Blaym for notebooks: history, store, service and recording"
 readme = "README.md"
 license = "Apache-2.0"
