@@ -15,7 +15,6 @@ func notYet(what string) int {
 	return 3
 }
 
-func cmdRun(args []string) int       { return notYet("run") }       // real one: Part 7
 func execPython(args []string) int   { return notYet("-I") }        // real one: Part 8
 func cmdInstall(args []string) int   { return notYet("install") }   // real one: Part 9
 func cmdUninstall(args []string) int { return notYet("uninstall") } // real one: Part 9

@@ -1,4 +1,8 @@
 # built programs
 bin/
-# the binary copied into the Python package at release time (Part 11)
 python/blaym_kernel/bin/
+/blaym-kernel
+*.test
+/coverage.out
+/coverage.html
+*.prof
