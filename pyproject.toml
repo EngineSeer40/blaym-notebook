@@ -12,12 +12,13 @@ dev = ["blaym-notebook", "blaym-jupyter[dev,test]", "blaym-vscode"]
 package = false
 
 [tool.uv.workspace]
-members = ["core/python", "jupyter", "vscode/python"]
+members = ["core/python", "jupyter", "vscode/python", "go-kernel/python"]
 
 [tool.uv.sources]
 blaym-notebook = { workspace = true }
 blaym-jupyter = { workspace = true }
 blaym-vscode = { workspace = true }
+blaym-kernel = { workspace = true }  # the optional go-kernel extra resolves from the repo, not PyPI
 blaym-notebook-types = { path = "../blaym-notebook-types", editable = true }
 
 [tool.pytest.ini_options]
