@@ -1,0 +1,12 @@
+{
+  "ip": "127.0.0.1",
+  "transport": "tcp",
+  "shell_port": 50001,
+  "iopub_port": 50002,
+  "stdin_port": 50003,
+  "control_port": 50004,
+  "hb_port": 50005,
+  "key": "test-key",
+  "signature_scheme": "hmac-sha256",
+  "kernel_name": "python3"
+}

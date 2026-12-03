@@ -17,3 +17,12 @@ First release.
 - Minor fix to overlapping ikon behaviour in Tree view.
 - Updated readme with screenshots
 
+
+
+## 0.1.0a3
+
+- Plotly charts are now drawn in history.
+- "Open the Blaym demo" opens a ready-made demo history.
+- Optional Go kernel recorder on Linux, installed with `blaym-jupyter[go-kernel]`.
+- The history view and the Extension Manager entry show the Blaym version and the Go kernel status.
+- For development, `scripts/dev-lab.sh [FOLDER]` starts JupyterLab on a folder of your choice.

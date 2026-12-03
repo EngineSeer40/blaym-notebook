@@ -46,7 +46,7 @@ jobs:
         working-directory: blaym-notebook
         env:
           UV_OFFLINE: "0"
-        run: scripts/release/build.sh
+        run: ci/build.sh
 
       # blaym-notebook-types is published from its own repo, so it is left out here.
       - name: Keep only this repo's packages

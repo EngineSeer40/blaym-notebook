@@ -86,4 +86,18 @@ describe('navigator rules, checked against the code', () => {
     expect(s.at).toBe('b1@11');
     expect(s.state.view.branchId).toBe('b1');
   });
+
+  it('branching from now uses the active branch tip, and a run open at the tip refuses it', () => {
+    const s = new Scenario(outlineOf(MAIN));
+    expect(s.state.view.mode).toBe('following');
+    s.send({ type: 'continueFromHere' });
+    expect(s.requests).toEqual([
+      { type: 'createBranch', fromBranchId: 'main', fromTick: 10 }
+    ]);
+
+    const open = new Scenario(outlineOf({ ...MAIN, runs: [[9]] }));
+    open.send({ type: 'continueFromHere' });
+    expect(open.refusal?.kind).toBe('run_in_progress');
+    expect(open.requests).toEqual([]);
+  });
 });

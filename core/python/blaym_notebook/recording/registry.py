@@ -150,6 +150,30 @@ class Registry:
         self._save(rec)
         return rec, notices
 
+    def new_id(self) -> str:
+        return self._ids.new()
+
+    def adopt(self, path: str, notebook_id: str, cell_ids_stable: bool, fingerprint: dict[str, Any],
+              last_written_hash: str) -> None:
+        """Record a notebook that Blaym itself placed (the demo) as recording and cleanly closed,
+        with the hash of the file as copied, so the watcher sees no outside change. A record that
+        still has the path (its file is gone) gives it up as in `note_rename`, keeping its history."""
+        with self._lock:
+            for other in self._records.values():
+                if other.get("path") == path:
+                    other["path"] = None
+                    other["pathMissing"] = True
+                    other.setdefault("previousPaths", []).append(path)
+                    self._save(other)
+            rec = {
+                "version": RECORD_VERSION, "notebookId": notebook_id, "recording": True, "path": path,
+                "previousPaths": [], "pathMissing": False, "cellIdsStable": cell_ids_stable,
+                "fingerprint": fingerprint, "lastWrittenHash": last_written_hash,
+                "createdMs": self._clock.now_ms(), "cleanClose": True,
+            }
+            self._records[notebook_id] = rec
+            self._save(rec)
+
     # ---- the active instance ----------------------------------------------------------
 
     def _fresh(self, live: _Live, instance_id: Optional[str], now: int) -> bool:

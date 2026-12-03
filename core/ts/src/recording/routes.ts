@@ -24,6 +24,7 @@ export const ROUTES = {
   close: { method: 'POST', path: '/notebooks/close' },
   rename: { method: 'POST', path: '/notebooks/rename' },
   save: { method: 'POST', path: '/notebooks/save' },
+  open_demo: { method: 'POST', path: '/demo/open' },
   info: { method: 'GET', path: '/info' },
   state: { method: 'GET', path: '/state' },
   outline: { method: 'GET', path: '/outline' },

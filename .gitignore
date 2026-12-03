@@ -6,6 +6,7 @@ node_modules/
 .stylelintcache
 *.egg-info/
 .ipynb_checkpoints
+.blaym-notebook/
 *.tsbuildinfo
 jupyter/blaym_jupyter/labextension
 # Version file is handled by hatchling
@@ -15,6 +16,7 @@ jupyter/ui-tests/node_modules
 # Integration tests
 jupyter/ui-tests/test-results/
 jupyter/ui-tests/playwright-report/
+jupyter/run-notebook.sh
 
 # Created by https://www.gitignore.io/api/python
 # Edit at https://www.gitignore.io/?templates=python
@@ -153,3 +155,4 @@ core/ts/harness/
 core/ts/scripts/build-harness.js
 core/python/blaym_notebook/testing/viewer_fixtures.py
 fixtures/viewer/
+/scripts/

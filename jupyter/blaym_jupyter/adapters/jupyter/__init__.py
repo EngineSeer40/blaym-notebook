@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 SETTINGS_KEY = "blaym_host"
 KERNELS_KEY = "blaym_kernels"
 
@@ -18,6 +21,9 @@ def install(server_app):
     from .kernels import install_kernel_adapter
 
     host = BlaymHost(BlaymConfig(parent=server_app), root_dir=server_app.root_dir)
+    spool = Path(host.config.root) / "spool"  # the folder the kernel adapter's SpoolReader reads
+    spool.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.environ["BLAYM_SPOOL_DIR"] = str(spool)  # read by blaym-kernel's provisioner when kernels launch
     server_app.web_app.settings[SETTINGS_KEY] = host
     setup_route_handlers(server_app.web_app, host)
     kernels = install_kernel_adapter(server_app, host)

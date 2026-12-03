@@ -65,6 +65,13 @@
       "response": "none"
     },
     {
+      "name": "open_demo",
+      "method": "POST",
+      "path": "/demo/open",
+      "request": "OpenDemoRequest",
+      "response": "OpenDemoResponse"
+    },
+    {
       "name": "info",
       "method": "GET",
       "path": "/info",

@@ -71,6 +71,23 @@ body {
   white-space: nowrap;
 }
 
+.bv-about {
+  flex: none;
+  margin-left: auto;
+  color: var(--bv-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bv-about[hidden] {
+  display: none;
+}
+
+/* The label takes the auto margin; the logo follows it closely. */
+.bv-about:not([hidden]) + .bv-logo {
+  margin-left: 4px;
+}
+
 .bv-recorder[hidden] {
   display: none;
 }
@@ -694,15 +711,23 @@ body {
   display: flex;
   flex: 1;
   flex-wrap: wrap;
+  align-items: flex-start;
   gap: 4px;
   min-width: 0;
 }
 
 .bv-rd-thumb-mount {
   min-width: 0;
+  min-height: 0;
+  max-height: 124px;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .bv-rd-thumb .bv-out-img {
+  display: block;
+  width: auto;
+  height: auto;
   max-width: 100%;
   max-height: 120px;
 }
@@ -1005,6 +1030,17 @@ body {
   max-width: 100%;
   border-radius: calc(var(--bv-radius) * 0.6);
   background: var(--bv-fg);
+}
+
+.bv-out-img.bv-out-plotly-still {
+  background: transparent;
+}
+
+.bv-out-plotly {
+  width: 100%;
+  min-width: 0;
+  min-height: 240px;
+  color: var(--bv-fg);
 }
 
 .bv-out-placeholder {
@@ -1402,6 +1438,26 @@ body {
   margin-top: 0;
 }
 
+.bv-tree-legend-head {
+  gap: 8px;
+  margin-top: 0;
+}
+
+.bv-tree-legend-head h4 {
+  flex: 1;
+  margin: 0;
+}
+
+.bv-tree-legend-head button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bv-muted);
+  font-size: 10px;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .bv-tree-legend label,
 .bv-tree-legend div {
   display: flex;
@@ -1676,8 +1732,12 @@ body {
 
 .bv-section-caption {
   color: var(--bv-muted);
-  font-size: 9px;
+  max-width: 260px;
+  overflow: hidden;
+  font-size: 10.5px;
   letter-spacing: 0.04em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   text-transform: uppercase;
 }
 

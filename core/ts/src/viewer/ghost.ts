@@ -15,7 +15,7 @@ import type {
 } from 'blaym-notebook-types';
 import { chip } from './context';
 import type { ContextEntry } from './context';
-import { authors, UNKNOWN_AUTHOR } from './authors';
+import { authors, SHOW_AUTHORS, UNKNOWN_AUTHOR } from './authors';
 import type { CellAuthor } from './authors';
 import type { CellNamer } from './cellname';
 import { baseTick } from './diffbase';
@@ -50,7 +50,9 @@ const KNOWN_OUTPUT_TYPES = new Set([
 /** Draws one output item into `mount`. The default shows the preview as text. */
 export type OutputRenderer = ((
   item: OutputItem,
-  mount: HTMLElement
+  mount: HTMLElement,
+  /** `still` asks for a picture instead of an interactive chart (the changes row). */
+  mode?: { still?: boolean }
 ) => void) & {
   /** Frees what the renderer holds for a mount that is dropped (fetches, blob URLs). */
   release?(mount: HTMLElement): void;
@@ -339,6 +341,31 @@ function scrollParent(el: HTMLElement, fallback: HTMLElement): HTMLElement {
   return fallback;
 }
 
+/**
+ * The cell that keeps the reader's place after a move: the anchor itself if it
+ * is still there, else the nearest one above it (in the order before) that is,
+ * else undefined (the top).
+ */
+export function keepPlace(
+  before: readonly string[],
+  anchorIndex: number,
+  after: ReadonlySet<string>
+): string | undefined {
+  for (let i = Math.min(anchorIndex, before.length - 1); i >= 0; i--) {
+    if (after.has(before[i])) {
+      return before[i];
+    }
+  }
+  return undefined;
+}
+
+/** The reader's place: the cells in order, the top visible one and its distance below the header. */
+interface Place {
+  order: string[];
+  anchor: number;
+  offset: number;
+}
+
 /** A cell's card and what was last written into it, so an update writes only what differs. */
 interface Card {
   el: HTMLElement;
@@ -385,6 +412,8 @@ interface Book {
   /** The fixed place at the header's end where the loading tag may appear. */
   slot: HTMLElement;
   loadingTimer?: number;
+  /** The place taken before cells were replaced, kept while the book shows only a message. */
+  place?: Place;
   /** The latest `onBackToNow`, read by the button. */
   onBackToNow?: () => void;
 }
@@ -508,7 +537,9 @@ function updateCard(
   const who = input.authors?.get(cell.cellId) ?? UNKNOWN_AUTHOR;
   const whoChip = authorChip(who);
   whoChip.setAttribute('data-author', who.author);
-  side.append(whoChip);
+  if (SHOW_AUTHORS) {
+    side.append(whoChip);
+  }
   if (who.author === 'ai' && who.chatTurnId) {
     const prompt = el('button', 'bv-link bv-prompt-link', 'prompt ↗');
     prompt.type = 'button';
@@ -745,6 +776,43 @@ export function setGhostLoading(target: HTMLElement, loading: boolean): void {
   }
 }
 
+/** The top visible card's place in `book`, measured against its scroll box. */
+function takePlace(book: Book, target: HTMLElement): Place | undefined {
+  const cards = Array.from(book.cards.values())
+    .filter(c => c.el.parentElement === book.cells)
+    .sort((a, b) => a.index - b.index);
+  if (!cards.length) {
+    return undefined;
+  }
+  const box = scrollParent(book.el, target);
+  const top = box.getBoundingClientRect().top + book.head.offsetHeight;
+  const anchor = Math.max(
+    0,
+    cards.findIndex(c => c.el.getBoundingClientRect().bottom > top)
+  );
+  return {
+    order: cards.map(c => c.cellId),
+    anchor,
+    offset: cards[anchor].el.getBoundingClientRect().top - top
+  };
+}
+
+/** Scrolls so the kept cell sits where the anchor did; the nearest earlier cell if it is gone. */
+function restorePlace(book: Book, target: HTMLElement, place: Place): void {
+  const keep = keepPlace(
+    place.order,
+    place.anchor,
+    new Set(Array.from(book.cards.values()).map(c => c.cellId))
+  );
+  const card = Array.from(book.cards.values()).find(c => c.cellId === keep);
+  if (!card) {
+    return;
+  }
+  const box = scrollParent(book.el, target);
+  const top = box.getBoundingClientRect().top + book.head.offsetHeight;
+  box.scrollTop += card.el.getBoundingClientRect().top - top - place.offset;
+}
+
 /** Draws `input` into `target`; a target already holding a book is updated by cell id. */
 export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
   let book = books.get(target);
@@ -788,12 +856,15 @@ export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
   setGhostLoading(target, input.loading);
   const cells = book.cells;
   const state = input.state;
+  // Replacing cells (or only a message) empties the scroll box and loses its position; keep the place.
+  const place = takePlace(book, target) ?? book.place;
   const message = !state
     ? (input.unavailable ?? 'Loading the notebook…')
     : state.notebook.cells.length === 0
       ? 'The notebook had no cells at this moment.'
       : undefined;
   if (!state || message !== undefined) {
+    book.place = place;
     book.cards.forEach(releaseCard);
     book.cards.clear();
     cells.replaceChildren(el('p', 'bv-muted', message));
@@ -844,6 +915,10 @@ export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
     }
     card.index = i;
   });
+  book.place = undefined;
+  if (place) {
+    restorePlace(book, target, place);
+  }
 }
 
 export interface Ghost {
@@ -979,7 +1054,17 @@ export function createGhost(
   /** The selection the ghost book last scrolled to, so a redraw does not repeat it. */
   let followed: unknown = session.focus.get().selected;
 
-  /** Scrolls the selected point's cell into its scroll container and marks what it changed. */
+  /** The point kinds that stand for a cell run with its outputs (`TimelineKind` in `timelines.ts`). */
+  const RUN_KINDS = new Set([
+    'run_ok',
+    'run_error',
+    'run_interrupted',
+    'chart',
+    'table',
+    'text_output'
+  ]);
+
+  /** Scrolls the selected point's cell (a run's output row) into its scroll container and marks what it changed. */
   function follow(selected: IFocusItem): void {
     const entry = entries.find(
       e =>
@@ -1005,10 +1090,13 @@ export function createGhost(
       bottom: full.bottom,
       height: full.height - headHeight
     };
-    const r = card.getBoundingClientRect();
-    if (r.top < cr.top || r.bottom > cr.bottom) {
+    const outRow = RUN_KINDS.has(selected.kind)
+      ? card.querySelector<HTMLElement>('.bv-gcell-out')
+      : null;
+    const r = (outRow ?? card).getBoundingClientRect();
+    if (outRow || r.top < cr.top || r.bottom > cr.bottom) {
       const top =
-        r.top < cr.top || r.height > cr.height
+        outRow || r.top < cr.top || r.height > cr.height
           ? box.scrollTop + r.top - cr.top - 8
           : box.scrollTop + r.bottom - cr.bottom + 8;
       const far = Math.abs(r.top - cr.top) > cr.height;

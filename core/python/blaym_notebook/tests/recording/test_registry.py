@@ -311,3 +311,18 @@ def test_active_instance_matches_a_simple_reference_model(tmp_path_factory, ops)
                 holder = None
         if nb is not None:
             assert [i for i in ("i1", "i2", "i3") if reg.gate_ingest(i, nb) == "ok"] == ([holder] if holder else [])
+
+
+def test_an_adopted_notebook_is_a_clean_recording_record_the_watcher_ignores_and_register_finds(env):
+    from blaym_notebook.recording.outside import OutsideChangeDetector, content_hash, parse_notebook
+
+    nb = parse_notebook(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+        {"id": "c1", "cell_type": "code", "source": "x = 1", "metadata": {}, "outputs": []}]}))
+    digest = content_hash(nb)
+    env.reg.adopt("blaym-demo/d.ipynb", "demo-id", True, {"nbformat": "4.5", "sourceHash": "h", "cellIds": ["c1"]}, digest)
+    assert env.reg.watched() == [("demo-id", "blaym-demo/d.ipynb", digest)]
+    decision = OutsideChangeDetector(env.clock, env.ids, editor="jupyterlab", origin_id="w").inspect(
+        "demo-id", "blaym-demo/d.ipynb", nb, digest, {})
+    assert decision.kind == "ignore" and decision.event is None
+    status = env.restart().reg.register(registration(path="blaym-demo/d.ipynb", ids=("c1",)))
+    assert status.notebookId == "demo-id" and status.recording

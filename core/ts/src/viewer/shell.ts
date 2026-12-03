@@ -6,6 +6,7 @@
  * side by side, narrow stacks them (see `viewer.css`).
  * Every part reads only its inputs and the theme tokens.
  */
+import type { AboutLabel } from './about';
 import { renderIcon } from './icons';
 import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from '../logo';
 import type { VersionMode } from './modes';
@@ -26,6 +27,8 @@ export interface Shell {
   setStatus(status: ShellStatus, newCount?: number): void;
   /** The line shown when another tab or editor holds recording (`null` hides it); `onRecordHere` hears its button. */
   setRecorder(line: { text: string; tooltip: string } | null): void;
+  /** The version label before the logo (`null` hides it). */
+  setAbout(label: AboutLabel | null): void;
   onRecordHere(fn: () => void): void;
   /** The switch line: a calm "switching…" while it runs, a problem to dismiss, the return point. All absent hides it. */
   setSwitch(line: SwitchLine | null): void;
@@ -159,7 +162,9 @@ export function createShell(root: HTMLElement): Shell {
       searched('');
     }
   });
-  header.append(name, status, recorder, logoMark());
+  const about = div('bv-about');
+  about.hidden = true;
+  header.append(name, status, recorder, about, logoMark());
   const toolbar = div('bv-toolbar');
   const branches = div('bv-toolbar-branches');
   const grouping = div('bv-segmented');
@@ -268,6 +273,11 @@ export function createShell(root: HTMLElement): Shell {
       recorder.hidden = line === null;
       recorderText.textContent = line?.text ?? '';
       recorder.title = line?.tooltip ?? '';
+    },
+    setAbout(label) {
+      about.hidden = label === null;
+      about.textContent = label?.text ?? '';
+      about.title = label?.tooltip ?? '';
     },
     onRecordHere(fn) {
       recordClicked = fn;

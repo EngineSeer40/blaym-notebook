@@ -9,7 +9,7 @@ from blaym_jupyter.adapters.jupyter.kernels import install_kernel_adapter
 
 from .test_kernels import Base, FakeRegistry, Rig, req
 
-async def test_install_wraps_the_class_that_was_configured_and_never_replaces_it():
+async def test_install_wraps_the_class_that_was_configured_and_never_replaces_it(tmp_path):
     class Mine(Base):
         pass
 
@@ -19,7 +19,8 @@ async def test_install_wraps_the_class_that_was_configured_and_never_replaces_it
         kernel_manager=mkm, session_manager=SimpleNamespace(), kernel_websocket_connection_class="ignored-trait",
         web_app=SimpleNamespace(settings={"kernel_websocket_connection_class": Mine}),
         event_logger=SimpleNamespace(add_listener=lambda listener: listeners.append(listener)))
-    host = SimpleNamespace(run_recorder=object(), sink=object(), registry=FakeRegistry())
+    host = SimpleNamespace(run_recorder=object(), sink=object(), registry=FakeRegistry(),
+                           config=SimpleNamespace(root=tmp_path))
     adapter = install_kernel_adapter(app, host)
     wrapped = app.web_app.settings["kernel_websocket_connection_class"]
     assert issubclass(wrapped, Mine) and wrapped is not Mine and app.kernel_websocket_connection_class is wrapped

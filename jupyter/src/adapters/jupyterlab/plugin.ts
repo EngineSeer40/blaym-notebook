@@ -9,15 +9,20 @@ import {
   Notification,
   showDialog
 } from '@jupyterlab/apputils';
+import { IMainMenu } from '@jupyterlab/mainmenu';
 import { INotebookTracker } from '@jupyterlab/notebook';
+import { URLExt } from '@jupyterlab/coreutils';
+import { ServerConnection } from '@jupyterlab/services';
 import { ISettingRegistry } from '@jupyterlab/settingregistry';
-import type { MetadataPolicy } from 'blaym-notebook-core';
-import type { NotebookStatus } from 'blaym-notebook-types';
+import type { AboutLabel, MetadataPolicy } from 'blaym-notebook-core';
+import { ROUTE_BASE, aboutLabel, routePath } from 'blaym-notebook-core';
+import type { NotebookStatus, ServiceInfo } from 'blaym-notebook-types';
 import type { Clock, Ids, Scheduler } from 'blaym-notebook-core';
 import { WebLocksElection } from './election';
 import { metadataPolicy as policy } from 'blaym-notebook-core';
 import { NotebookObserver } from './observer';
 import type { ObserverDeps, PanelLike } from './observer';
+import { addDemoCommand } from './demo';
 import { HistoryViews } from './history';
 import type { HistoryPanel } from './history';
 import { LiveSettings } from './settings';
@@ -64,14 +69,16 @@ export const plugin: JupyterFrontEndPlugin<void> = {
   description: 'History, replay and branching for Jupyter notebooks',
   autoStart: true,
   requires: [INotebookTracker],
-  optional: [ISettingRegistry, ICommandPalette, IThemeManager],
+  optional: [ISettingRegistry, ICommandPalette, IThemeManager, IMainMenu],
   activate: async (
     app: JupyterFrontEnd,
     tracker: INotebookTracker,
     registry: ISettingRegistry | null,
     palette: ICommandPalette | null,
-    themeManager: IThemeManager | null
+    themeManager: IThemeManager | null,
+    mainMenu: IMainMenu | null
   ) => {
+    addDemoCommand(app, palette, mainMenu);
     let source: SettingsLike | undefined;
     try {
       source = (await registry?.load(plugin.id)) ?? undefined;
@@ -237,6 +244,20 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       switchBranch
     });
     const transport = new ServerTransport(app.serviceManager.serverSettings);
+    // Asked once; every pill gets the same answer. No answer, no tag.
+    const about: Promise<AboutLabel | null> = (async () => {
+      try {
+        const settings = app.serviceManager.serverSettings;
+        const res = await ServerConnection.makeRequest(
+          URLExt.join(settings.baseUrl, ROUTE_BASE, routePath('info', {})),
+          { method: 'GET' },
+          settings
+        );
+        return res.ok ? aboutLabel((await res.json()) as ServiceInfo) : null;
+      } catch {
+        return null;
+      }
+    })();
     const deps: ObserverDeps = {
       transport,
       clock,
@@ -262,6 +283,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         history: () => history.show(panel as unknown as HistoryPanel),
         recordHere: () => void recordHere(panel)
       });
+      void about.then(label => toolbarPill.setAbout(label));
       let lastStatus: NotebookStatus | undefined;
       /** The first settled state is when "record by default" applies, once. */
       let decided = false;

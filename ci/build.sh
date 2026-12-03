@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the three release packages (wheel and sdist each) into dist/ and checks their contents.
 #
-# Usage:  scripts/release/build.sh
+# Usage:  ci/build.sh
 #
 #   1. core/ts: tsc, then the viewer page into core/python/blaym_notebook/viewer_static;
 #   2. jupyter: tsc and the production labextension build (jupyter-builder from the repo .venv);
@@ -10,7 +10,7 @@
 # Needs the repo .venv, node_modules and a cached or reachable build backend (hatchling).
 # Publishing is not done here (see RELEASE.md).
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PATH="$ROOT/.venv/bin:$PATH"
 DIST="$ROOT/dist"
 TYPES="$(cd "$ROOT/../blaym-notebook-types" && pwd)"

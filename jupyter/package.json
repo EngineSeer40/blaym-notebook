@@ -1,7 +1,7 @@
 {
     "name": "blaym-jupyter",
-    "version": "0.1.0-alpha.2",
-    "description": "History, replay and branching for Jupyter notebooks",
+    "version": "0.1.0-alpha.3",
+    "description": "History, replay and branching for Jupyter notebooks. Optional Go kernel recorder on Linux.",
     "keywords": [
         "jupyter",
         "jupyterlab",
@@ -60,6 +60,7 @@
         "@jupyterlab/application": "^4.0.0",
         "@jupyterlab/apputils": "^4.0.0",
         "@jupyterlab/coreutils": "^6.0.0",
+        "@jupyterlab/mainmenu": "^4.0.0",
         "@jupyterlab/notebook": "^4.0.0",
         "@jupyterlab/services": "^7.0.0",
         "@jupyterlab/settingregistry": "^4.0.0",

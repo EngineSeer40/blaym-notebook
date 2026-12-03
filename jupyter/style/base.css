@@ -27,6 +27,15 @@
   color: var(--jp-ui-font-color2);
 }
 
+.blaym-about {
+  color: var(--jp-ui-font-color2);
+  font-size: var(--jp-ui-font-size0);
+}
+
+.blaym-about[hidden] {
+  display: none;
+}
+
 .blaym-note:empty {
   display: none;
 }

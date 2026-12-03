@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 import type { RebuiltState } from 'blaym-notebook-types';
-import { createGhost, renderGhostBook } from '../../viewer/ghost';
+import { createGhost, keepPlace, renderGhostBook } from '../../viewer/ghost';
 import { createFocus } from '../../viewer/focus';
 import type { Session } from '../../viewer/session';
 
@@ -176,5 +176,14 @@ describe('viewer ghost book', () => {
     expect(card.classList.contains('bv-followed')).toBe(false);
     rect.mockRestore();
     jest.useRealTimers();
+  });
+});
+
+describe('keepPlace', () => {
+  it('keeps the anchor, else the nearest earlier cell, else the top', () => {
+    const before = ['a', 'b', 'c', 'd'];
+    expect(keepPlace(before, 2, new Set(['a', 'b', 'c']))).toBe('c');
+    expect(keepPlace(before, 2, new Set(['a', 'd']))).toBe('a');
+    expect(keepPlace(before, 2, new Set(['d']))).toBeUndefined();
   });
 });

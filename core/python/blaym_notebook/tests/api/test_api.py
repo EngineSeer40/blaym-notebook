@@ -9,6 +9,7 @@ without the flag the test only compares.
 from __future__ import annotations
 
 import json
+import shutil
 import os
 from pathlib import Path
 
@@ -16,7 +17,8 @@ import pytest
 
 from blaym_jupyter.adapters.jupyter.auth import Credential, JupyterAuthorizer
 from blaym_notebook.api import ROUTES, ApiRequest, Recording, handle
-from blaym_notebook.api.dispatch import _HANDLERS, MAX_JSON_BODY_BYTES
+from blaym_notebook.api.dispatch import _HANDLERS, MAX_JSON_BODY_BYTES, About, DemoFiles, go_kernel_state
+from blaym_notebook.service.bundle import write_bundle
 from blaym_notebook.api.routes import as_json, match
 from blaym_notebook.recording.registry import Registry
 from blaym_notebook.recording.registry_store import FolderRegistryStore
@@ -185,6 +187,8 @@ def test_bad_and_hostile_bodies_are_400_and_an_oversized_body_is_413(rig):
     bodies = [b"{not json", b"{}", b"[]", b"\xff\xfe\x00bad", b"", b"null", b'"s"', b"12", b'{"events": 5}', *deep]
     for path in POST_ROUTES:
         for body in bodies:
+            if path == "/demo/open" and body == b"{}":  # the one request that is empty by design
+                continue
             r = _raw(rig, "POST", path, body)
             assert r.status == 400, (path, body[:20], r.status)
             assert "Traceback" not in _json(r)["error"] and len(_json(r)["error"]) < 300
@@ -322,3 +326,55 @@ def test_a_save_notice_from_an_instance_that_is_not_the_active_recorder_is_refus
     assert seen == [("started", "a.ipynb")]
     assert rig.call("POST", "/notebooks/save", body={**body, "instanceId": "tab-1", "phase": "finished"}).status == 204
     assert seen == [("started", "a.ipynb"), ("finished", "a.ipynb")]
+
+
+def _demo_rig(rig, tmp_path):
+    """A one-notebook bundle (history from `seed`, a tiny notebook and csv) and an editor root."""
+    exp, _ = rig.seed()
+    bundle = tmp_path / "bundle"
+    write_bundle(bundle, rig.service._events, rig.service._blobs, exp)
+    nb = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+        {"id": "c1", "cell_type": "code", "source": "needle = 2", "metadata": {}, "outputs": [], "execution_count": None}]}
+    (bundle / "blaym_demo.ipynb").write_text(json.dumps(nb))
+    (bundle / "sentimentdataset.csv").write_text("a,b\n1,2\n")
+    root = tmp_path / "root"
+    root.mkdir()
+    rig.rec.demo = DemoFiles(bundle, root)
+    return root
+
+
+def test_the_demo_route_copies_and_imports_once_then_only_opens_and_refuses_a_foreign_folder(rig, tmp_path):
+    root = _demo_rig(rig, tmp_path)
+    first = _json(rig.call("POST", "/demo/open", body={}))
+    assert first["status"] == "opened" and first["created"] is True and first["path"] == "blaym-demo/blaym_demo.ipynb"
+    assert sorted(p.name for p in (root / "blaym-demo").iterdir()) == ["blaym_demo.ipynb", "sentimentdataset.csv"]
+    assert rig.registry.notebook_id_for_path(first["path"]) == first["notebookId"] and rig.registry.recording(first["notebookId"])
+    assert rig.service._events.exploration(first["notebookId"]) is not None
+    again = _json(rig.call("POST", "/demo/open", body={}))
+    assert again == {**first, "created": False}
+    # the user deleted the folder: opening again starts a fresh copy; the old record keeps its history, not the path
+    shutil.rmtree(root / "blaym-demo")
+    fresh = _json(rig.call("POST", "/demo/open", body={}))
+    assert fresh["created"] is True and fresh["notebookId"] != first["notebookId"]
+    assert rig.registry.notebook_id_for_path(fresh["path"]) == fresh["notebookId"]
+    assert rig.service._events.exploration(first["notebookId"]) is not None
+    old = rig.registry._records[first["notebookId"]]
+    assert old["path"] is None and old["pathMissing"] is True and old["previousPaths"] == [first["path"]]
+    # a folder that holds someone else's file is never touched; an editor without the part says so
+    other = tmp_path / "other"
+    (other / "blaym-demo").mkdir(parents=True)
+    (other / "blaym-demo" / "mine.txt").write_text("keep")
+    rig.rec.demo = DemoFiles(rig.rec.demo.bundle, other)
+    assert _json(rig.call("POST", "/demo/open", body={})) == {"status": "refused", "reason": "folder_not_empty"}
+    assert [p.name for p in (other / "blaym-demo").iterdir()] == ["mine.txt"]
+    rig.rec.demo = None
+    assert _json(rig.call("POST", "/demo/open", body={})) == {"status": "refused", "reason": "not_supported_here"}
+
+
+def test_info_carries_version_and_go_kernel_only_when_the_host_says_and_the_go_state_follows_platform(rig):
+    assert _json(rig.call("GET", "/info")) == {"apiVersion": 1, "schemaVersion": 2}
+    rig.rec.about = About("0.1.0a3", go_kernel_state("linux", "x86_64", True))
+    assert _json(rig.call("GET", "/info")) == {"apiVersion": 1, "schemaVersion": 2, "version": "0.1.0a3", "goKernel": "on"}
+    assert go_kernel_state("linux", "x86_64", False) == "off"
+    assert go_kernel_state("darwin", "arm64", True) == "linux_only"
+    assert go_kernel_state("linux", "aarch64", True) == "linux_only"

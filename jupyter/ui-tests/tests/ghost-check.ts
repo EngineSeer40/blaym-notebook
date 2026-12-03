@@ -58,6 +58,16 @@ export function outputFp(o: Any): OutFp {
   }
   const data = o.data ?? {};
   const mimes = Object.keys(data).sort();
+  const plotly = data['application/vnd.plotly.v1+json'];
+  if (plotly !== undefined) {
+    // The viewer draws Plotly JSON locally and labels the graph from the chart title.
+    const title = plotly?.layout?.title;
+    return {
+      type,
+      mimes,
+      fp: 'plotly:' + (typeof title === 'string' ? title : (title?.text ?? ''))
+    };
+  }
   if (data['image/png'] !== undefined) {
     return { type, mimes, fp: `img:${pngSize(text(data['image/png']))}` };
   }
@@ -66,18 +76,6 @@ export function outputFp(o: Any): OutFp {
       type,
       mimes,
       fp: `img:${svgSize(text(data['image/svg+xml']))}`
-    };
-  }
-  const plotly = data['application/vnd.plotly.v1+json'];
-  if (plotly !== undefined) {
-    // the ghost book draws a placeholder with the figure's title
-    const title = plotly?.layout?.title;
-    return {
-      type,
-      mimes,
-      fp:
-        'placeholder:application/vnd.plotly.v1+json' +
-        (typeof title === 'string' ? title : (title?.text ?? ''))
     };
   }
   const html = text(data['text/html']);
@@ -159,6 +157,7 @@ export function readGhost(page: Any): Promise<CellFp[]> {
         const img = m.querySelector('img');
         const table = m.querySelector('table');
         const pre = m.querySelector('pre');
+        const plotly = m.querySelector('.bv-out-plotly');
         let fp = 'placeholder:' + (m.textContent ?? '').slice(0, 60);
         if (img) {
           // the viewer's CSP does not let the page fetch its own blob: URLs, so the size the
@@ -167,6 +166,10 @@ export function readGhost(page: Any): Promise<CellFp[]> {
           fp = img.naturalWidth
             ? `img:${img.naturalWidth}x${img.naturalHeight}`
             : 'img:not decoded';
+        } else if (plotly?.querySelector('svg.main-svg')) {
+          fp =
+            'plotly:' +
+            (plotly.getAttribute('aria-label') ?? 'Plotly chart');
         } else if (table) {
           fp =
             'table:' +
@@ -238,7 +241,8 @@ export function compare(step: string, want: CellFp[], got: CellFp[]): string[] {
       // a stream or error preview may be longer than the fingerprint: compare the start
       const same =
         (o.fp.startsWith('text:') && x.fp.startsWith('text:')) ||
-        (o.fp.startsWith('placeholder:') && x.fp.startsWith('placeholder:'))
+        (o.fp.startsWith('placeholder:') && x.fp.startsWith('placeholder:')) ||
+        (o.fp.startsWith('plotly:') && x.fp.startsWith('plotly:'))
           ? flat(x.fp).includes(flat(o.fp))
           : o.fp === x.fp;
       if (!same) {

@@ -92,6 +92,7 @@ from blaym_notebook_types import (
     StoreLimits,
 )
 
+from blaym_notebook.service.bundle import BundleError, blob_hashes, load_bundle, parse_events, rewrite_ids, tip_hashes
 from blaym_notebook.history import build_outline
 from blaym_notebook.history.apply import Failure, step
 from blaym_notebook.ports.auth import Authorizer
@@ -140,6 +141,10 @@ class ServiceBusy(Exception):
 
 class UnknownHistory(LookupError):
     """`events_since` was asked about a history or branch the service does not have."""
+
+
+class ImportFailed(Exception):
+    """A history bundle was refused; nothing of it is registered."""
 
 
 class _TipFailure(Exception):
@@ -882,3 +887,42 @@ class Service:
             return ClaimRecorderResponse(ClaimRecorderGranted(status="granted"))
         return ClaimRecorderResponse(ClaimRecorderRefused(
             status="refused", holderEditor=holder, detail=f"{holder} is recording this notebook now"))
+
+    # -- importing a bundled history ------------------------------------------------
+
+    def import_history(self, credential: Any, bundle_dir: Any, exploration_id: str) -> None:
+        """Write a bundled history (`blaym_notebook.service.bundle`) under a new exploration id. Every event
+        gets a new id; the bundle's blobs go in first and must keep their hashes; the tips are
+        rebuilt from the new events and must match the bundle's hashes before one append writes
+        them. Raises `ImportFailed` otherwise, with no event written (blobs already put are
+        harmless debris of an id that is never registered)."""
+        self._require(credential)
+        check_exploration_id(exploration_id)
+        with self._lock_for(exploration_id):
+            if self._events.exploration(exploration_id) is not None:
+                raise ImportFailed(f"history {exploration_id} already exists")
+            try:
+                bundle = load_bundle(bundle_dir)
+                raw = rewrite_ids(bundle.events, exploration_id, self._new_id)
+                events = parse_events(raw)
+                if tip_hashes(events) != bundle.tips:
+                    raise ImportFailed("a rebuilt branch tip does not match the bundle")
+                for content_hash in blob_hashes(events):
+                    data = bundle.blob_bytes(content_hash)
+                    size = max(len(data), 1)  # stored bytes already carry their limits and redaction
+                    put = self._blobs.put(exploration_id, data, BlobLimits(
+                        inline_bytes=0, max_stored_bytes=size, truncated_preview_bytes=size,
+                        gzip_level=self._limits.gzip_level))
+                    if put.contentHash != content_hash:
+                        raise ImportFailed(f"blob {content_hash} does not match its bytes")
+            except BundleError as exc:
+                raise ImportFailed(str(exc)) from exc
+            branches = [BranchRecord(b["branchId"], b.get("parentBranchId"), b.get("parentTick"), b.get("name"))
+                        for b in bundle.branches]
+            try:
+                self._append(exploration_id, raw, branches=branches, active_branch_id=bundle.active_branch_id)
+            except InvalidEvent as exc:
+                raise ImportFailed(str(exc)) from exc
+            for branch_id, name in bundle.branch_names.items():
+                self._events.rename_branch(exploration_id, branch_id, name)
+            self.rebuild_search(credential, exploration_id)

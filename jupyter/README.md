@@ -27,6 +27,20 @@ OR
 pip install blaym-jupyter
 ```
 
+### Optional: the Go kernel recorder (experimental)
+
+It records every kernel message with the exact cell, invisibly, for every kernel you pick.
+
+```bash
+uv pip install 'blaym-jupyter[go-kernel]'
+```
+OR
+```bash
+pip install 'blaym-jupyter[go-kernel]'
+```
+
+The Go kernel for Blaym currently supports Linux only; on other systems the default version is installed instead.
+
 ## How it works
 
 1. **Record:** switch on **Blaym** in the notebook's toolbar. Recording is set for each notebook and will carry across between sessions.
