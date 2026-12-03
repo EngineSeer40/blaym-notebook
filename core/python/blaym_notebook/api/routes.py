@@ -37,6 +37,7 @@ ROUTES: tuple[Route, ...] = (
     Route("close", "POST", "/notebooks/close", "json:notebookId,instanceId", "none"),
     Route("rename", "POST", "/notebooks/rename", "NotebookRenameRequest", "NotebookStatus"),
     Route("save", "POST", "/notebooks/save", "NotebookSaveNotice", "none"),
+    Route("open_demo", "POST", "/demo/open", "OpenDemoRequest", "OpenDemoResponse"),
     Route("info", "GET", "/info", "none", "ServiceInfo"),
     Route("state", "GET", "/state", "query:explorationId,branchId,tick", "RebuildResult"),
     Route("outline", "GET", "/outline", "query:explorationId", "HistoryOutline"),

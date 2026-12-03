@@ -26,12 +26,13 @@ classifiers = [
 ]
 dependencies = [
     "jupyter_server>=2.13.0,<3",
-    "blaym-notebook-types>=0.1.0a1,<0.2",
-    "blaym-notebook>=0.1.0a1,<0.2",
+    "blaym-notebook-types>=0.1.0a4,<0.2",
+    "blaym-notebook>=0.1.0a3,<0.2",
 ]
 dynamic = ["version", "description", "authors", "urls", "keywords"]
 
 [project.optional-dependencies]
+go-kernel = ["blaym-kernel>=0.1.0a1,<0.2; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 dev = [
     "jupyterlab>=4",
     "jupyter-builder>=1.2.0",

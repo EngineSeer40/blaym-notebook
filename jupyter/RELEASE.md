@@ -6,13 +6,13 @@ Three packages are published to PyPI: `blaym-notebook-types`, `blaym-notebook` a
 2. Build everything into `dist/`:
 
    ```bash
-   scripts/release/build.sh
+   ci/build.sh
    ```
 
 3. Check that the wheels install cleanly in a fresh environment:
 
    ```bash
-   scripts/release/install-check.sh
+   ci/install-check.sh
    ```
 
 4. Tag and push in this order:
@@ -30,3 +30,12 @@ For each of the three PyPI projects, open the project on pypi.org, go to Publish
 - the environment name (`pypi`).
 
 No PyPI token is stored in GitHub. Create the `pypi` environment in the repository settings and, if you like, require approval for it.
+
+## The Go kernel wrapper (`blaym-kernel`)
+
+Released on its own, by `.github/workflows/go-kernel-release.yml` (Linux x86_64 wheel only).
+
+- The version lives in `go-kernel/python/pyproject.toml`. Tag `go-kernel-v<version>` and push the tag.
+- One-time setup: on pypi.org, add a trusted publisher for project `blaym-kernel` with the repository `EngineSeer40/blaym-notebook`, workflow `go-kernel-release.yml` and environment `pypi-kernel` (create that environment in the repository settings).
+- Publish `blaym-kernel` before a `blaym-jupyter` release whose `go-kernel` extra needs it.
+- Local build: `ci/build-go-kernel.sh [OUTDIR]`.

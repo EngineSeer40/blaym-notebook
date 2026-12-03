@@ -21,6 +21,8 @@ import { createSearch } from './search';
 import { createBranchControl } from './branches';
 import { cellName } from './cellname';
 import { renderConversation } from './conversation';
+import { aboutLabel } from './about';
+import type { ServiceInfo } from 'blaym-notebook-types';
 import { createShell } from './shell';
 import type { PanelView, ShellStatus } from './shell';
 import { startTheme } from './theme';
@@ -89,6 +91,11 @@ function remember(patch: object): void {
 const app = document.getElementById('app');
 if (app) {
   const shell = createShell(app);
+  // The version label is a courtesy: no answer, no label.
+  void client
+    .request('info', {})
+    .then(info => shell.setAbout(aboutLabel(info as ServiceInfo)))
+    .catch(() => undefined);
   const timelines = createTimelines({ client, explorationId, session });
   const isMode = (v: unknown): v is VersionMode =>
     v === 'grouped' || v === 'sessions';

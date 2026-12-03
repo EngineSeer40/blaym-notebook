@@ -2,19 +2,19 @@
 # Clean install check: installs the built wheels (dist/) plus JupyterLab into a fresh venv,
 # checks both extensions are enabled, then runs probes/ui-branch against a Lab from that venv.
 #
-# Usage:  scripts/release/install-check.sh      (run scripts/release/build.sh first)
-#         KEEP=1 scripts/release/install-check.sh   keeps the venv and prints its path
+# Usage:  ci/install-check.sh      (run ci/build.sh first)
+#         KEEP=1 ci/install-check.sh   keeps the venv and prints its path
 # Tries online first; if that fails it retries --offline from the uv cache and says so.
 # Stops only what it started. Ends with INSTALL CHECK OK or exits non-zero.
 set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TMP="$(mktemp -d)"
 cleanup() { if [ "${KEEP:-}" = "1" ]; then echo "kept: $TMP (venv: $TMP/venv)"; else rm -rf "$TMP"; fi; }
 trap cleanup EXIT
 fail() { echo "INSTALL CHECK FAILED: $1"; exit 1; }
 
 shopt -s nullglob; WHEELS=("$ROOT"/dist/*.whl); shopt -u nullglob
-[ "${#WHEELS[@]}" -gt 0 ] || fail "no wheels in dist/ (run scripts/release/build.sh)"
+[ "${#WHEELS[@]}" -gt 0 ] || fail "no wheels in dist/ (run ci/build.sh)"
 
 uv venv --quiet "$TMP/venv" || fail "uv venv"
 VPY="$TMP/venv/bin/python"; BIN="$TMP/venv/bin"

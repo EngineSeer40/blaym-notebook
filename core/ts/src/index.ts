@@ -12,3 +12,5 @@ export {
 } from './viewer/tokens';
 export type { ThemeToken } from './viewer/tokens';
 export * from './logo';
+export { aboutLabel } from './viewer/about';
+export type { AboutLabel } from './viewer/about';

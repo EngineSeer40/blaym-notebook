@@ -10,3 +10,5 @@ Plotly.js (https://plotly.com/javascript/, distributed as
 `plotly.js-dist-min` version 4.3.1, Copyright 2016-2024 Plotly Technologies Inc.,
 licensed under the MIT licence), and their dependencies (ISC, MIT, BSD-3-Clause
 and similar permissive licences, see their packages on npm).
+
+Demo data (blaym_notebook/demo/sentimentdataset.csv): Social Media Sentiments Analysis Dataset, from Kaggle, dedicated to the public domain under CC0 1.0 Universal.

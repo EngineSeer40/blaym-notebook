@@ -9,13 +9,19 @@ order on shutdown: recorders first (open runs are finished as interrupted), then
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
+import platform
+import sys
+from importlib import metadata, resources
 import threading
 from pathlib import Path
 from typing import Any, Callable
 
 from blaym_notebook.api import Recording
+from blaym_notebook.api.dispatch import About, DemoFiles, go_kernel_state
+from blaym_notebook_types import GoKernelState
 from blaym_notebook.api.bound import BoundIngestor, ServiceProbe
 from blaym_notebook.local import open_service
 from blaym_notebook.ports.clock import SystemClock
@@ -37,6 +43,31 @@ log = logging.getLogger("blaym_jupyter.host")
 # (the lease is per editor), with an instance id no browser uses.
 SERVER_EDITOR = "jupyterlab"
 SERVER_INSTANCE_ID = "blaym-server"
+
+
+def _wrapper_ready() -> bool:
+    """The optional Go kernel wrapper is installed and its binary is executable (never imports it at module load)."""
+    if importlib.util.find_spec("blaym_kernel") is None:
+        return False
+    import blaym_kernel
+    return os.access(blaym_kernel.binary_path(), os.X_OK)
+
+
+def _about() -> About:
+    """The package version and Go kernel state, once at start; anything that fails leaves the field out or `off`."""
+    try:
+        version = metadata.version("blaym-jupyter")
+    except metadata.PackageNotFoundError:
+        version = None
+    try:
+        ready = _wrapper_ready()
+    except Exception:
+        ready = False
+    try:
+        state = go_kernel_state(sys.platform, platform.machine(), ready)
+    except Exception:
+        state = GoKernelState.off
+    return About(version, state)
 
 
 class BlaymHost:
@@ -70,7 +101,9 @@ class BlaymHost:
             self.run_recorder = RunRecorder(
                 ingestor, self.sink, clock, self.scheduler, RandomIds(), registry=self.registry,
                 settings=config.run_settings(), limits=limits)
-            self.recording = Recording(self.service, self.registry, limits)
+            self.recording = Recording(self.service, self.registry, limits,
+                                       demo=DemoFiles(Path(str(resources.files("blaym_notebook").joinpath("demo"))), base),
+                                       about=_about())
             self.registry.scan(lambda p: (base / p).exists())
         except BaseException:
             self.service.close()
