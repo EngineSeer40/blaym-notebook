@@ -92,7 +92,7 @@ from blaym_notebook_types import (
     StoreLimits,
 )
 
-from blaym_notebook.demo import BundleError, blob_hashes, load_bundle, parse_events, rewrite_ids, tip_hashes
+from blaym_notebook.service.bundle import BundleError, blob_hashes, load_bundle, parse_events, rewrite_ids, tip_hashes
 from blaym_notebook.history import build_outline
 from blaym_notebook.history.apply import Failure, step
 from blaym_notebook.ports.auth import Authorizer
@@ -891,7 +891,7 @@ class Service:
     # -- importing a bundled history ------------------------------------------------
 
     def import_history(self, credential: Any, bundle_dir: Any, exploration_id: str) -> None:
-        """Write a bundled history (`blaym_notebook.demo`) under a new exploration id. Every event
+        """Write a bundled history (`blaym_notebook.service.bundle`) under a new exploration id. Every event
         gets a new id; the bundle's blobs go in first and must keep their hashes; the tips are
         rebuilt from the new events and must match the bundle's hashes before one append writes
         them. Raises `ImportFailed` otherwise, with no event written (blobs already put are

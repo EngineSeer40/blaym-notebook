@@ -18,7 +18,7 @@ import pytest
 from blaym_jupyter.adapters.jupyter.auth import Credential, JupyterAuthorizer
 from blaym_notebook.api import ROUTES, ApiRequest, Recording, handle
 from blaym_notebook.api.dispatch import _HANDLERS, MAX_JSON_BODY_BYTES, About, DemoFiles, go_kernel_state
-from blaym_notebook.demo import write_bundle
+from blaym_notebook.service.bundle import write_bundle
 from blaym_notebook.api.routes import as_json, match
 from blaym_notebook.recording.registry import Registry
 from blaym_notebook.recording.registry_store import FolderRegistryStore

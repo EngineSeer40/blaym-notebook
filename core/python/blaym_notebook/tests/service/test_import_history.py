@@ -9,7 +9,7 @@ import pytest
 
 from blaym_notebook_types import RenameBranchRequest, StateAtRequest
 
-from blaym_notebook.demo import load_bundle, tip_hash, tip_hashes, write_bundle
+from blaym_notebook.service.bundle import load_bundle, tip_hash, tip_hashes, write_bundle
 from blaym_notebook.service.core import ImportFailed
 from blaym_notebook.tests.history.scenario import Scenario, output_item
 from blaym_notebook.tests.service.helpers import TOKEN, Rig, recorder, replay
