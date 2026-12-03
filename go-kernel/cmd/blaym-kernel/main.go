@@ -20,19 +20,13 @@ func main() {
 func dispatch(args []string) int {
 	// No subcommand at all: explain how to call us.
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: blaym-kernel run|install|uninstall|version")
+		fmt.Fprintln(os.Stderr, "usage: blaym-kernel run|version")
 		return 2
 	}
 	// args[1:] means "everything after the first item".
 	switch args[0] {
-	case "-I": // VS Code asking "are you Python?" (Part 8)
-		return execPython(args)
 	case "run": // wrap a kernel (Part 7)
 		return cmdRun(args[1:])
-	case "install": // register the kernel with Jupyter (Part 9)
-		return cmdInstall(args[1:])
-	case "uninstall":
-		return cmdUninstall(args[1:])
 	case "version":
 		fmt.Println(version)
 		return 0

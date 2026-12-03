@@ -53,6 +53,10 @@ func cmdRun(args []string) int {
 // run does the whole job: it connects the pieces you have already built.
 // It is separate from cmdRun so that all its deferred clean-up happens first.
 func run(opts runOptions) (proc.Exit, error) {
+	// Capture the parent before startup work. If the editor exits while the proxy's
+	// subscription gate is still starting, a watcher created later must still see
+	// that the wrapper has already been reparented.
+	parentPID := os.Getppid()
 	// Whenever a step fails, return the error. "defer" the clean-up right after
 	// each thing is created. Deferred calls run in reverse order.
 	//
@@ -95,19 +99,30 @@ func run(opts runOptions) (proc.Exit, error) {
 	if err != nil {
 		return proc.Exit{}, err
 	} // the same after every step
-	err = os.MkdirAll(opts.SpoolDir, 0o700)
+	if err := os.MkdirAll(opts.SpoolDir, 0o700); err != nil {
+		return proc.Exit{}, fmt.Errorf("create spool directory: %w", err)
+	}
+	if err := os.Chmod(opts.SpoolDir, 0o700); err != nil {
+		return proc.Exit{}, fmt.Errorf("secure spool directory: %w", err)
+	}
 	name := conn.KernelID(opts.ConnectionFile)
 	if name == "" {
 		name = fmt.Sprintf("pid-%d", os.Getpid())
 	}
 	file := fmt.Sprintf("%s-%d.jsonl", name, time.Now().UnixNano())
 	w, err := spool.Open(filepath.Join(opts.SpoolDir, file))
+	if err != nil {
+		return proc.Exit{}, fmt.Errorf("open spool: %w", err)
+	}
 	defer w.Close()
 	w.Write("spool_started", spool.Record{"v": 1, "wrapper_version": version,
 		"pid": os.Getpid(), "kernel_id": conn.KernelID(opts.ConnectionFile),
 		"kernel_name": parent.Kernel,
 		"child_argv":  opts.Child})
 	childFile, child, err := conn.WriteChild(os.TempDir(), parent)
+	if err != nil {
+		return proc.Exit{}, fmt.Errorf("write child connection file: %w", err)
+	}
 	defer os.Remove(childFile)
 	argv := make([]string, len(opts.Child))
 	for i, a := range opts.Child {
@@ -115,14 +130,25 @@ func run(opts runOptions) (proc.Exit, error) {
 	}
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
 	env := append(os.Environ(), fmt.Sprintf("JPY_PARENT_PID=%d", os.Getpid()))
 	kid, err := proc.Start(argv, env)
+	if err != nil {
+		return proc.Exit{}, fmt.Errorf("start child kernel: %w", err)
+	}
 	defer kid.KillGroup()
 	w.Write("child_started", spool.Record{"pid": kid.PID})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	rec := &recorder{w: w}
-	_, err = proxy.Start(ctx, parent, child, rec.observe) // rec.observe without (): pass the method
+	if _, err = proxy.Start(ctx, parent, child, rec.observe); err != nil {
+		return proc.Exit{}, fmt.Errorf("start kernel proxy: %w", err)
+	}
+	var orphan <-chan struct{}
+	if opts.ExitWithParent {
+		orphan = watchParent(ctx, parentPID, os.Getppid, 2*time.Second)
+	}
+	orphaned := false
 	for {
 		select {
 		case s := <-sigs:
@@ -132,19 +158,26 @@ func run(opts runOptions) (proc.Exit, error) {
 				kid.Terminate(3 * time.Second)
 			}
 		case <-kid.Done():
-			writeExit(w, rec, kid.Exit())
+			writeExit(w, rec, kid.Exit(), orphaned)
 			time.Sleep(150 * time.Millisecond)
 			return kid.Exit(), nil
+		case <-orphan:
+			orphaned = true
+			orphan = nil // disable this case after the parent has disappeared
+			kid.Terminate(3 * time.Second)
 		}
 	}
 
 }
 
-func writeExit(w *spool.Writer, rec *recorder, exit proc.Exit) {
+func writeExit(w *spool.Writer, rec *recorder, exit proc.Exit, orphaned bool) {
 	seen, restart := rec.shutdown()
 	reason, sig := "exited", ""
 	if exit.Signal != 0 {
 		reason, sig = "signalled", exit.Signal.String() // "exited", or "signalled" if exit.Signal is not 0
+	}
+	if orphaned {
+		reason = "orphaned"
 	}
 	w.Write("exit_record", spool.Record{"code": exit.Code, "signal": sig,
 		"shutdown_seen": seen, "restart": restart, "maxrss_kb": exit.MaxRSSKB,

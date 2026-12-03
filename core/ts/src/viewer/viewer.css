@@ -71,6 +71,23 @@ body {
   white-space: nowrap;
 }
 
+.bv-about {
+  flex: none;
+  margin-left: auto;
+  color: var(--bv-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.bv-about[hidden] {
+  display: none;
+}
+
+/* The label takes the auto margin; the logo follows it closely. */
+.bv-about:not([hidden]) + .bv-logo {
+  margin-left: 4px;
+}
+
 .bv-recorder[hidden] {
   display: none;
 }

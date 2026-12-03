@@ -8,3 +8,5 @@ this project's own TypeScript and bundles D3 (https://d3js.org, version 7.9.2),
 Copyright 2010-2023 Mike Bostock, licensed under the ISC licence, together with
 its own D3 dependencies (ISC, BSD-3-Clause and similar permissive licences,
 see their packages on npm).
+
+Demo data (blaym_notebook/demo/sentimentdataset.csv): Social Media Sentiments Analysis Dataset, from Kaggle, dedicated to the public domain under CC0 1.0 Universal.

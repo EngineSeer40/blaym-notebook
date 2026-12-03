@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.5.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "blaym-kernel"
+version = "0.1.0a1"
+description = "Blaym's Go kernel proxy, put in front of every Jupyter kernel (experimental, Linux x86_64)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: Apache Software License",
+    "Framework :: Jupyter",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = ["jupyter_client>=8"]
+
+[project.urls]
+Homepage = "https://github.com/EngineSeer40/blaym-notebook"
+Issues = "https://github.com/EngineSeer40/blaym-notebook/issues"
+Source = "https://github.com/EngineSeer40/blaym-notebook"
+
+[project.scripts]
+blaym-kernel = "blaym_kernel.__main__:main"
+
+[project.entry-points."jupyter_client.kernel_provisioners"]
+blaym-provisioner = "blaym_kernel.provisioner:BlaymProvisioner"
+
+[tool.hatch.build.targets.wheel]
+packages = ["blaym_kernel"]
+artifacts = ["blaym_kernel/bin/blaym-kernel"]
+exclude = ["**/tests"]
+
+[tool.hatch.build.targets.wheel.shared-data]
+"jupyter-config/blaym_kernel.json" = "etc/jupyter/jupyter_server_config.d/blaym_kernel.json"

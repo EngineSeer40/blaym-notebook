@@ -7,9 +7,12 @@ import (
 
 // watchParent closes the returned channel once our parent process is no longer
 // the one we started under. getppid is a parameter so that a test can fake it.
-func watchParent(ctx context.Context, getppid func() int, every time.Duration) <-chan struct{} {
+func watchParent(ctx context.Context, original int, getppid func() int, every time.Duration) <-chan struct{} {
 	gone := make(chan struct{})
-	original := getppid()
+	if getppid() != original {
+		close(gone)
+		return gone
+	}
 
 	go func() {
 		tick := time.NewTicker(every)

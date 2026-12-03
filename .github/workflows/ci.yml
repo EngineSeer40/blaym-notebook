@@ -67,7 +67,7 @@ jobs:
         working-directory: blaym-notebook
         env:
           UV_OFFLINE: "0"
-        run: scripts/release/build.sh
+        run: ci/build.sh
 
       - uses: actions/upload-artifact@v4
         with:

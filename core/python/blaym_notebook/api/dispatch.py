@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import shutil
 import time
 from importlib import resources
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import unquote
@@ -13,6 +16,7 @@ from blaym_notebook_types import (
     CreateBranchRequest,
     EventsBetweenRequest,
     EventsSinceRequest,
+    GoKernelState,
     GetBlobRequest,
     IngestRefused,
     IngestRequest,
@@ -20,6 +24,9 @@ from blaym_notebook_types import (
     NotebookRegistration,
     NotebookRenameRequest,
     NotebookSaveNotice,
+    OpenDemoOpened,
+    OpenDemoRefused,
+    OpenDemoRequest,
     OutlineRequest,
     PrepareOutputsRequest,
     PrepareOutputsResponse,
@@ -34,12 +41,13 @@ from blaym_notebook_types import (
 from blaym_notebook.ports.blobs import BlobCorrupt, BlobNotFound
 from blaym_notebook.recording.edges import startup_gap
 from blaym_notebook.recording.outputs import OutputLimits, item_from_output
+from blaym_notebook.recording.outside import NotebookParseError, content_hash, parse_notebook
 from blaym_notebook.recording.ports import Clock, Ids, SaveNotices
 from blaym_notebook.recording.registry import Registry
 from blaym_notebook.recording.renames import record_rename
 from blaym_notebook.recording.runs import WriteSink
 from blaym_notebook.service.auth import Unauthorized
-from blaym_notebook.service.core import Service, ServiceBusy, UnknownHistory
+from blaym_notebook.service.core import ImportFailed, Service, ServiceBusy, UnknownHistory
 
 from . import codec
 from .errors import ApiError, BadRequest
@@ -69,6 +77,36 @@ class ApiResponse:
     headers: Mapping[str, str] = field(default_factory=dict)
 
 
+DEMO_FOLDER = "blaym-demo"
+DEMO_NOTEBOOK = "blaym_demo.ipynb"
+DEMO_FILES = (DEMO_NOTEBOOK, "sentimentdataset.csv")
+
+
+@dataclass(frozen=True)
+class DemoFiles:
+    """Where the demo is copied from (`bundle`: history.json, blobs/ and the two files) and the
+    folder it is copied under (the editor's root, which relative notebook paths are against)."""
+
+    bundle: Path
+    root: Path
+
+
+@dataclass(frozen=True)
+class About:
+    """What the host says about itself in `info`: the editor package's version (None when unknown)
+    and the state of the optional Go kernel wrapper."""
+
+    version: str | None = None
+    go_kernel: GoKernelState | None = None
+
+
+def go_kernel_state(platform: str, machine: str, wrapper_ready: bool) -> GoKernelState:
+    """`linux_only` off Linux x86_64; else `on` when the wrapper is installed and its binary runs, else `off`."""
+    if platform != "linux" or machine != "x86_64":
+        return GoKernelState.linux_only
+    return GoKernelState.on if wrapper_ready else GoKernelState.off
+
+
 @dataclass
 class Recording:
     """What the dispatcher serves: the service and the notebook registry (and the output limits
@@ -84,6 +122,8 @@ class Recording:
     ids: Ids | None = None
     files: SaveNotices | None = None
     editor: str | None = None  # the editor the host records renames as
+    demo: DemoFiles | None = None  # the open_demo route needs it; without it the route answers not_supported_here
+    about: About | None = None  # adds `version` and `goKernel` to `info`; without it they are left out
 
 
 def _json(status: int, value: Any, headers: Mapping[str, str] | None = None) -> ApiResponse:
@@ -234,8 +274,58 @@ def _save(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
     return ApiResponse(204)
 
 
+def _open_demo(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    """Copy the demo files under `blaym-demo/`, import the bundled history and adopt the copy as a
+    recording notebook. Opening it again only answers `opened` (`created: false`)."""
+    codec.parse(OpenDemoRequest, req.body)
+    if rec.demo is None:
+        return _json(200, OpenDemoRefused(status="refused", reason="not_supported_here"))
+    rel = f"{DEMO_FOLDER}/{DEMO_NOTEBOOK}"
+    folder = rec.demo.root / DEMO_FOLDER
+    known = rec.registry.notebook_id_for_path(rel)
+    if known is not None and (folder / DEMO_NOTEBOOK).exists():
+        return _json(200, OpenDemoOpened(status="opened", path=rel, notebookId=known, created=False))
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        return _json(200, OpenDemoRefused(status="refused", reason="folder_not_empty"))
+    made_folder = not folder.exists()
+    copied: list[Path] = []
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in DEMO_FILES:
+            copied.append(folder / name)  # the folder was empty, so whatever lands here is ours
+            shutil.copyfile(rec.demo.bundle / name, folder / name)
+        nb = parse_notebook((folder / DEMO_NOTEBOOK).read_bytes())
+        notebook_id = rec.ids.new() if rec.ids is not None else rec.registry.new_id()
+        rec.service.import_history(cred, rec.demo.bundle, notebook_id)
+        ids = [c.get("id") for c in nb["cells"]]
+        stable = (nb.get("nbformat") == 4 and (nb.get("nbformat_minor") or 0) >= 5
+                  and all(isinstance(i, str) and i for i in ids) and len(set(ids)) == len(ids))
+        source = "\0".join(c["source"] if isinstance(c.get("source"), str) else "".join(c.get("source") or [])
+                           for c in nb["cells"])
+        fingerprint = {"nbformat": f"{nb.get('nbformat')}.{nb.get('nbformat_minor', 0)}",
+                       "sourceHash": hashlib.sha256(source.encode("utf-8")).hexdigest()}
+        if stable:
+            fingerprint["cellIds"] = ids
+        rec.registry.adopt(rel, notebook_id, stable, fingerprint, content_hash(nb))
+    except BaseException as exc:
+        for path in copied:  # only what this call put there
+            path.unlink(missing_ok=True)
+        if made_folder:
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
+        if isinstance(exc, (ImportFailed, NotebookParseError, OSError)):
+            return _json(200, OpenDemoRefused(status="refused", reason="import_failed"))
+        raise
+    return _json(200, OpenDemoOpened(status="opened", path=rel, notebookId=notebook_id, created=True))
+
+
 def _info(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
-    return _json(200, rec.service.info(cred))
+    info = rec.service.info(cred)
+    if rec.about is not None:
+        info = info.model_copy(update={"version": rec.about.version, "goKernel": rec.about.go_kernel})
+    return _json(200, info)
 
 
 def _state(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
@@ -356,7 +446,7 @@ def _viewer_asset(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
 _HANDLERS: dict[str, Callable[..., ApiResponse]] = {
     "ingest": _ingest, "put_blob": _put_blob, "prepare_outputs": _prepare_outputs,
     "resolve_cell_revision": _resolve, "register": _register, "status": _status, "close": _close,
-    "rename": _rename, "save": _save,
+    "rename": _rename, "save": _save, "open_demo": _open_demo,
     "info": _info, "state": _state, "outline": _outline, "events_since": _events_since,
     "timeline": _timeline, "events_between": _events_between,
     "search": _search, "create_branch": _create_branch, "set_active_branch": _set_active_branch,

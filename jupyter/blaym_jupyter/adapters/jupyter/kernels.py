@@ -36,6 +36,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from jupyter_server.services.kernels.connection.base import (
@@ -45,6 +46,7 @@ from jupyter_server.services.kernels.connection.base import (
 
 from blaym_notebook.recording.ports import Clock, Ids
 from blaym_notebook.recording.runs import approx_size
+from blaym_notebook.recording.spool import SpoolReader, SpoolRecord
 from blaym_notebook.recording.sink import PendingWrite
 
 from .binding import KernelBindings
@@ -102,8 +104,9 @@ def parse_execute_request(subprotocol: Optional[str], raw: Any) -> Optional[Exec
 class _Lane:
     """One kernel: its queue, its tasks and what has been told to the recorder."""
 
-    def __init__(self, kernel_id: str, start_ms: int, name: str, language: str):
+    def __init__(self, kernel_id: str, start_ms: int, name: str, language: str, wrapper: bool = False):
         self.kernel_id, self.start_ms, self.name, self.language = kernel_id, start_ms, name, language
+        self.wrapper = wrapper
         self.queue: asyncio.Queue = asyncio.Queue()
         self.task: Optional[asyncio.Future] = None
         self.client: Any = None
@@ -116,6 +119,12 @@ class _Lane:
         self.started_nb: Optional[str] = None  # notebook `kernel_started` was written for
         self.gap_id: Optional[str] = None
         self.gap_nb: Optional[str] = None
+        self.spool_cleanup: list[SpoolRecord] = []
+        self.wrapper_pid: Optional[int] = None
+        self.wrapper_restart_marked = False
+        self.wrapper_stopping = False
+        self.wrapper_exit_seen = False
+        self.wrapper_shutdown_task: Optional[asyncio.Task] = None
 
 
 class KernelAdapter:
@@ -129,6 +138,8 @@ class KernelAdapter:
         ids: Ids,
         make_client: Callable[[str], Any],
         kernel_info: Callable[[str], tuple[str, str]],
+        is_wrapper: Callable[[str], bool] = lambda _kernel_id: False,
+        spool_dir: Optional[str] = None,
         editor: str = "jupyterlab",
         origin_id: str = "blaym-kernel",
         max_queued_messages: int = 10_000,
@@ -140,6 +151,9 @@ class KernelAdapter:
         self._max_probes, self._max_probe_s = max_warm_probes, max_warm_seconds
         self._rec, self._sink, self._bindings, self._clock, self._ids = recorder, sink, bindings, clock, ids
         self._make_client, self._kernel_info = make_client, kernel_info
+        self._is_wrapper = is_wrapper
+        self._spool_reader = SpoolReader(spool_dir) if spool_dir else None
+        self._spool_task = asyncio.ensure_future(self._watch_spools()) if self._spool_reader else None
         self._editor, self._origin = editor, origin_id
         self._lanes: dict[str, _Lane] = {}
         self._closed = False
@@ -159,12 +173,33 @@ class KernelAdapter:
         self._put(lane, ("restart", self._clock.now_ms()))
 
     def kernel_shutdown(self, kernel_id: str) -> None:
+        lane = self._lanes.get(kernel_id)
+        if lane is not None and lane.wrapper:
+            # Keep the lane and its binding alive until the wrapper's final spool records
+            # have been applied. Jupyter can report process death before the poller reads
+            # exit_record; removing the lane here would lose the crash marker or race a
+            # second lane for the same kernel id.
+            lane.wrapper_stopping = True
+            if lane.wrapper_exit_seen:
+                self._put(lane, ("gone",))
+            elif lane.wrapper_shutdown_task is None:
+                lane.wrapper_shutdown_task = asyncio.ensure_future(self._finish_wrapper_shutdown(lane))
+            return
         lane = self._lanes.pop(kernel_id, None)
         if lane is not None:
             self._detach(lane)
             self._put(lane, ("gone",))
 
+    async def _finish_wrapper_shutdown(self, lane: _Lane, timeout_s: float = 2.0) -> None:
+        """Wait briefly for the wrapper's final spool record, then finish the kernel lane."""
+        await asyncio.sleep(timeout_s)
+        if self._lanes.get(lane.kernel_id) is lane and not lane.wrapper_exit_seen:
+            self._put(lane, ("gone",))
+
     def execute_requested(self, kernel_id: str, request: ExecuteRequest) -> None:
+        if self._lane(kernel_id).wrapper:
+            self.stats["wrapper_websocket_requests_skipped"] += 1
+            return
         if request.silent:  # the editor's own probes (variable inspectors and the like), not a run
             self.stats["silent_requests_skipped"] += 1
             return
@@ -172,7 +207,7 @@ class KernelAdapter:
 
     def execute_replied(self, kernel_id: str, parent_msg_id: str, content: dict) -> None:
         lane = self._lanes.get(kernel_id)
-        if lane is not None and parent_msg_id:
+        if lane is not None and not lane.wrapper and parent_msg_id:
             self._put(lane, ("iopub", None, parent_msg_id, "execute_reply", content))
 
     def is_warm(self, kernel_id: str) -> bool:
@@ -212,9 +247,14 @@ class KernelAdapter:
         """Every kernel still known is treated as gone (the recorder finishes its runs), then wait
         for the lanes to apply that. Call before the host closes."""
         self._closed = True
+        if self._spool_task is not None:
+            self._spool_task.cancel()
+            await asyncio.gather(self._spool_task, return_exceptions=True)
         lanes = list(self._lanes.values())
         self._lanes.clear()
         for lane in lanes:
+            if lane.wrapper_shutdown_task is not None:
+                lane.wrapper_shutdown_task.cancel()
             self._detach(lane)
             self._put(lane, ("gone",))
         tasks = [lane.task for lane in lanes if lane.task is not None]
@@ -252,8 +292,12 @@ class KernelAdapter:
                 name, language = self._kernel_info(kernel_id)
             except Exception:  # noqa: BLE001
                 name, language = "unknown", ""
+            try:
+                wrapper = bool(self._is_wrapper(kernel_id))
+            except Exception:  # noqa: BLE001 - a disappearing kernel must not break recording
+                wrapper = False
             lane = self._lanes[kernel_id] = _Lane(
-                kernel_id, start_ms if start_ms is not None else self._clock.now_ms(), name, language)
+                kernel_id, start_ms if start_ms is not None else self._clock.now_ms(), name, language, wrapper)
             lane.task = asyncio.ensure_future(self._consume(lane))
             self._attach(lane)
         return lane
@@ -262,6 +306,8 @@ class KernelAdapter:
         self._detach(lane)
         lane.gen += 1
         lane.warm = False
+        if lane.wrapper:
+            return
         try:
             client = self._make_client(lane.kernel_id)
         except Exception as exc:  # noqa: BLE001 - the kernel is gone or not ours to attach to
@@ -329,6 +375,27 @@ class KernelAdapter:
             self.stats["pump_errors"] += 1
             log.warning("the IOPub listener of kernel %s stopped: %s", lane.kernel_id, type(exc).__name__)
 
+    async def _watch_spools(self) -> None:
+        """Poll the private wrapper spool and put its messages on the same per-kernel lanes."""
+        assert self._spool_reader is not None
+        while not self._closed:
+            try:
+                records = self._spool_reader.read_available()
+                for record in records:
+                    lane = self._lane(record.kernel_id)
+                    if not lane.wrapper:
+                        # A matching spool is authoritative even if the kernelspec was removed
+                        # during server startup. Prevent a second live IOPub source.
+                        lane.wrapper = True
+                        self._detach(lane)
+                    self._put(lane, ("spool_record", record))
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                self.stats["spool_reader_errors"] += 1
+                log.warning("could not read wrapper spools: %s", type(exc).__name__)
+            await asyncio.sleep(0.2)
+
     # -- the lane task: apply items in order ------------------------------------------------------
 
     async def _consume(self, lane: _Lane) -> None:
@@ -358,6 +425,10 @@ class KernelAdapter:
                     break
             if ops:
                 await loop.run_in_executor(None, self._run, ops)
+            if lane.spool_cleanup and self._spool_reader is not None:
+                completed, lane.spool_cleanup = lane.spool_cleanup, []
+                for record in completed:
+                    self._spool_reader.remove_completed(record)
 
     def _run(self, ops: list[Callable[[], None]]) -> None:
         for op in ops:
@@ -370,8 +441,41 @@ class KernelAdapter:
     async def _plan(self, lane: _Lane, item: tuple, ops: list) -> bool:
         """Turn one item into recorder calls (appended to `ops`). True when the lane is over."""
         kind, kid = item[0], lane.kernel_id
-        if kind == "request":
+        if kind == "spool_record":
+            spool_record: SpoolRecord = item[1]
+            record = spool_record.record
+            record_kind = record.get("kind")
+            if record_kind == "spool_started":
+                pid = record.get("pid")
+                if isinstance(pid, int):
+                    if lane.wrapper_pid is not None and lane.wrapper_pid != pid:
+                        lane.wrapper_restart_marked = False
+                    lane.wrapper_pid = pid
+            elif record_kind == "execute_request":
+                request = ExecuteRequest(str(record.get("msg_id", "")),
+                                         record.get("cellId") if isinstance(record.get("cellId"), str) else None,
+                                         str(record.get("code", "")), bool(record.get("silent", False)))
+                return await self._plan(lane, ("request", request), ops)
+            if record_kind == "message":
+                content = record.get("content")
+                if isinstance(content, dict):
+                    return await self._plan(lane, ("iopub", None, str(record.get("parent", "")),
+                                                   str(record.get("msg_type", "")), content), ops)
+            if record_kind == "exit_record" and self._unexpected_wrapper_exit(record):
+                if lane.wrapper_restart_marked:
+                    self.stats["wrapper_restart_events_deduplicated"] += 1
+                else:
+                    self._record_wrapper_restart(lane, self._clock.now_ms(), ops)
+            if spool_record.complete:
+                lane.wrapper_exit_seen = True
+                lane.spool_cleanup.append(spool_record)
+                if lane.wrapper_stopping:
+                    self._put(lane, ("gone",))
+        elif kind == "request":
             request: ExecuteRequest = item[1]
+            if request.silent:
+                self.stats["silent_requests_skipped"] += 1
+                return False
             binding = await self._bindings.resolve(kid)
             self._sync(lane, binding.notebook_id if binding else None, ops)
             if binding is None:
@@ -397,16 +501,10 @@ class KernelAdapter:
             if content is not None and parent:
                 ops.append(partial(self._rec.kernel_message, kid, parent, msg_type, content))
         elif kind == "restart":
-            binding = self._bindings.current(kid)
-            self._sync(lane, binding.notebook_id if binding else None, ops)
-            if binding is not None and lane.started_nb is not None:
-                at = item[1]
-                ops.append(partial(self._rec.kernel_restarted, kid, kid, "unknown", at))
-                if lane.gap_id is None:
-                    lane.gap_id, lane.gap_nb = self._ids.new(), binding.notebook_id
-                    ops.append(partial(self._write, lane.gap_nb, self._event(
-                        "recording_gap_started", lane.gap_nb,
-                        {"gapId": lane.gap_id, "source": "kernel", "reason": "kernel_restart"}, at)))
+            if not lane.wrapper or not lane.wrapper_restart_marked:
+                self._record_wrapper_restart(lane, item[1], ops)
+            else:
+                self.stats["wrapper_restart_events_deduplicated"] += 1
         elif kind == "flood":
             binding = self._bindings.current(kid)
             if binding is not None:
@@ -417,8 +515,40 @@ class KernelAdapter:
                 ops.append(partial(self._rec.kernel_gone, kid))
                 lane.started_nb = None
             self._bindings.unbind(kid)
+            if self._lanes.get(kid) is lane:
+                self._lanes.pop(kid, None)
+            if lane.wrapper_shutdown_task is not None:
+                lane.wrapper_shutdown_task.cancel()
             return True
         return False
+
+    @staticmethod
+    def _unexpected_wrapper_exit(record: dict) -> bool:
+        """Only an unsignalled-to-shutdown child failure is a crash mark.
+
+        The exit code and signal remain private spool diagnostics: the history contract
+        records only the existing generic kernel-restarted mark.
+        """
+        if record.get("shutdown_seen") or record.get("reason") == "orphaned":
+            return False
+        signal = record.get("signal")
+        code = record.get("code")
+        return bool(signal) or (isinstance(code, int) and code != 0)
+
+    def _record_wrapper_restart(self, lane: _Lane, at: int, ops: list) -> None:
+        kid = lane.kernel_id
+        binding = self._bindings.current(kid)
+        self._sync(lane, binding.notebook_id if binding else None, ops)
+        if binding is None or lane.started_nb is None:
+            return
+        if lane.wrapper:
+            lane.wrapper_restart_marked = True
+        ops.append(partial(self._rec.kernel_restarted, kid, kid, "unknown", at))
+        if lane.gap_id is None:
+            lane.gap_id, lane.gap_nb = self._ids.new(), binding.notebook_id
+            ops.append(partial(self._write, lane.gap_nb, self._event(
+                "recording_gap_started", lane.gap_nb,
+                {"gapId": lane.gap_id, "source": "kernel", "reason": "kernel_restart"}, at)))
 
     def _sync(self, lane: _Lane, notebook_id: Optional[str], ops: list) -> None:
         """Make the recorder's idea of the kernel match the binding: `kernel_started` when the
@@ -523,9 +653,13 @@ def install_kernel_adapter(server_app: Any, host: Any) -> KernelAdapter:
         except Exception:  # noqa: BLE001
             return name, ""
 
+    def is_wrapper(kernel_id: str) -> bool:
+        return bool(getattr(getattr(mkm.get_kernel(kernel_id), "provisioner", None), "blaym_wrapped", False))
+
     adapter = KernelAdapter(
         recorder=host.run_recorder, sink=host.sink, bindings=KernelBindings(host.registry, session_path),
-        clock=SystemClock(), ids=RandomIds(), make_client=make_client, kernel_info=kernel_info)
+        clock=SystemClock(), ids=RandomIds(), make_client=make_client, kernel_info=kernel_info,
+        is_wrapper=is_wrapper, spool_dir=str(Path(host.config.root) / "spool"))
 
     base = server_app.web_app.settings.get("kernel_websocket_connection_class") \
         or server_app.kernel_websocket_connection_class

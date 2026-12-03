@@ -19,7 +19,7 @@ func parseRun(args []string) (runOptions, error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.StringVar(&o.ConnectionFile, "connection-file", "default", "jupyter file output")
 	fs.StringVar(&o.SpoolDir, "spool-dir", "", "ingest file directory")
-	fs.BoolVar(&o.ExitWithParent, "exit-with-parent", true, "stop if process dissapears")
+	fs.BoolVar(&o.ExitWithParent, "exit-with-parent", true, "stop if the process that started the wrapper disappears")
 
 	if err := fs.Parse(args); err != nil {
 		return o, err

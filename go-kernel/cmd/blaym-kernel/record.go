@@ -20,6 +20,7 @@ type recorder struct {
 var keep = map[string]bool{
 	"status": true, "stream": true, "display_data": true, "update_display_data": true,
 	"execute_result": true, "error": true, "clear_output": true, "execute_reply": true,
+	"execute_input": true,
 }
 
 // shutdown returns what we saw of a shutdown request.

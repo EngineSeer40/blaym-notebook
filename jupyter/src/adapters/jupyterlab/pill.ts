@@ -1,4 +1,5 @@
 import { Widget } from '@lumino/widgets';
+import type { AboutLabel } from 'blaym-notebook-core';
 import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from 'blaym-notebook-core';
 import type { Described } from './status';
 
@@ -58,6 +59,7 @@ export class StatusPill extends Widget {
   private readonly history = button('blaym-history-button', 'History');
   private readonly here = button('blaym-record-here', 'record here');
   private readonly note = document.createElement('span');
+  private readonly about = document.createElement('span');
 
   constructor(actions: PillActions) {
     super({ node: document.createElement('span') });
@@ -67,6 +69,8 @@ export class StatusPill extends Widget {
     name.className = 'blaym-name';
     name.textContent = 'Blaym';
     this.note.className = 'blaym-note';
+    this.about.className = 'blaym-about';
+    this.about.hidden = true;
     const knob = document.createElement('span');
     knob.className = 'blaym-knob';
     this.toggle.append(knob);
@@ -78,11 +82,19 @@ export class StatusPill extends Widget {
       logo(),
       name,
       this.note,
+      this.about,
       this.toggle,
       this.here,
       this.history
     );
     this.render(undefined, false);
+  }
+
+  /** The small version tag after the name (`null` hides it). */
+  setAbout(label: AboutLabel | null): void {
+    this.about.hidden = label === null;
+    this.about.textContent = label?.text ?? '';
+    this.about.title = label?.tooltip ?? '';
   }
 
   /** `hasHistory`: something is recorded, so the History button works. */
