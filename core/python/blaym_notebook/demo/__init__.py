@@ -135,13 +135,20 @@ def rewrite_ids(raw_events: list[dict], exploration_id: str, new_id: Callable[[]
 def write_bundle(folder: Path | str, event_store, blob_store, exploration_id: str) -> Bundle:
     """Write the history of `exploration_id` into `folder`, replacing an earlier `history.json`
     and `blobs/` there (other files in the folder are left). Refuses (`BundleError`) when a run
-    is still running on any branch, a recording gap is open at the active tip, a tick is missing,
+    is still running on any branch, a recording gap is open at the active tip (except a trailing
+    `switched_off` gap start, which is left out), a tick is missing,
     or a blob is unreadable."""
     folder = Path(folder)
     record = event_store.exploration(exploration_id)
     if record is None:
         raise BundleError(f"unknown history {exploration_id}")
     events = event_store.events_for(exploration_id)
+    # The owner's own switch-off at the end of recording is not part of the demo: leave that one
+    # last event out, so the bundle's tips and hashes are computed without the open gap.
+    if events and events[-1].branchId == record.active_branch_id and events[-1].type == "recording_gap_started":
+        payload = _dump(events[-1]).get("payload", {})
+        if payload.get("reason") == "switched_off":
+            events = events[:-1]
     parse_events([_dump(ev) for ev in events])  # ticks 1..n, all valid
     rebuilder = HydratedRebuilder(None)
     rebuilder.add(events)
