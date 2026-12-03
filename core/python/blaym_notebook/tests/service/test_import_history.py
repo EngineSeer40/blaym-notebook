@@ -39,6 +39,8 @@ def source(tmp_path):
     assert rig.outcomes([outside], target=ids["main"])[0].status == "accepted"
     rig.service.rename_branch(TOKEN, RenameBranchRequest(
         explorationId=rig.exp, branchId=ids["alt"], name="the alternative"))
+    switch_off = recorder(s.on("main").gap_start(reason="switched_off"))  # the owner's end-of-recording switch-off
+    assert rig.outcomes([switch_off], target=ids["main"])[0].status == "accepted"
     bundle = write_bundle(tmp_path / "bundle", rig.events, rig.blobs, rig.exp)
     return rig, ids, bundle
 
@@ -51,7 +53,8 @@ def tips_of(rig, exploration_id):
 
 def test_a_bundle_imported_twice_gives_two_histories_that_rebuild_like_the_source(tmp_path):
     rig, ids, bundle = source(tmp_path)
-    assert len(bundle.events) == len(rig.stored()) and len(bundle.branches) == 2
+    kept = rig.stored()[:-1]  # the trailing switch-off is left out of the bundle
+    assert rig.stored()[-1].type == "recording_gap_started" and len(bundle.events) == len(kept) and len(bundle.branches) == 2
     for name in ("one", "two"):
         rig.service.import_history(TOKEN, bundle.folder, name)
     old_ids = {str(e.eventId) for e in rig.stored()}
@@ -59,8 +62,9 @@ def test_a_bundle_imported_twice_gives_two_histories_that_rebuild_like_the_sourc
     for name in ("one", "two"):
         copy = rig.events.events_for(name)
         new_ids += [str(e.eventId) for e in copy]
-        assert tip_hashes(copy) == bundle.tips == tip_hashes(rig.stored())
-        assert [e.tick for e in copy] == [e.tick for e in rig.stored()]
+        assert tip_hashes(copy) == bundle.tips == tip_hashes(kept)
+        assert [e.tick for e in copy] == [e.tick for e in kept]
+        assert not any(e.type == "recording_gap_started" for e in copy)
         assert rig.events.branch_names(name) == {ids["alt"]: "the alternative"}
         assert rig.events.exploration(name).active_branch_id == rig.root
         main_tip = rig.service.state_at(TOKEN, StateAtRequest(

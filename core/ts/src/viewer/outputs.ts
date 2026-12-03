@@ -164,6 +164,8 @@ export function createOutputRenderer(
   const urls = new Map<HTMLElement, string[]>();
   const plots = new WeakMap<HTMLElement, HTMLElement>();
   const released = new WeakSet<HTMLElement>();
+  // Mounts drawn as still pictures: they neither read nor teach the size memory.
+  const stills = new WeakSet<HTMLElement>();
   let viewer: IntersectionObserver | undefined;
   const waiting = new Map<Element, () => void>();
 
@@ -257,7 +259,11 @@ export function createOutputRenderer(
     return placeholder(mime, title, 'other');
   }
 
-  async function fill(item: OutputItem, mount: HTMLElement): Promise<void> {
+  async function fill(
+    item: OutputItem,
+    mount: HTMLElement,
+    still: boolean
+  ): Promise<void> {
     let pending = cache.get(item.contentHash);
     if (!pending) {
       pending = load(options.fetchBlob, item.contentHash);
@@ -285,7 +291,33 @@ export function createOutputRenderer(
     }
     // The old picture keeps its blob URL until the new one has taken its place.
     const figure = plotlyFigure(data[PLOTLY]);
-    if (figure) {
+    let picture: HTMLImageElement | undefined;
+    if (figure && still) {
+      // A still picture of the whole figure at its own size; the box scales it down.
+      try {
+        const { width, height } = figure.layout;
+        const src = await Plotly.toImage(
+          { data: figure.data, layout: figure.layout },
+          {
+            format: 'svg',
+            width: typeof width === 'number' ? width : 700,
+            height: typeof height === 'number' ? height : 450
+          }
+        );
+        picture = document.createElement('img');
+        picture.className = 'bv-out-img bv-out-plotly-still';
+        picture.alt = item.searchText || 'Plotly chart';
+        picture.setAttribute('role', 'img');
+        picture.setAttribute('aria-label', item.searchText || 'Plotly chart');
+        picture.src = src;
+      } catch {
+        picture = undefined;
+      }
+      if (released.has(mount)) {
+        return;
+      }
+    }
+    if (figure && !still) {
       const chart = div('bv-out-plotly');
       // A fixed box: the width follows the panel, the height is the figure's own.
       const height =
@@ -330,7 +362,7 @@ export function createOutputRenderer(
     }
     const before = urls.get(mount);
     urls.delete(mount);
-    const shown = draw(item, data, mount);
+    const shown = picture ?? draw(item, data, mount);
     if (shown instanceof HTMLImageElement) {
       // Decoded off screen: the old content stays until the new one can be drawn at once.
       const stopSpin = spinAfter(mount);
@@ -368,6 +400,10 @@ export function createOutputRenderer(
   }
 
   function measure(item: OutputItem, mount: HTMLElement): void {
+    if (stills.has(mount)) {
+      // A thumbnail's height says nothing about the full-size picture.
+      return;
+    }
     options.sizes?.remember(item.contentHash, mount.offsetHeight);
   }
 
@@ -390,7 +426,8 @@ export function createOutputRenderer(
     viewer.observe(mount);
   }
 
-  const render: OutputRenderer = (item, mount) => {
+  const render: OutputRenderer = (item, mount, mode) => {
+    const still = mode?.still === true;
     // A mount that holds a quick placeholder keeps its size until the content is in.
     const held = mount.querySelector('.bv-out-quick') !== null;
     const inline =
@@ -398,6 +435,12 @@ export function createOutputRenderer(
       item.outputType === 'error' ||
       (item.preview !== '' && item.mimeTypes.every(m => m === PLAIN));
     released.delete(mount);
+    if (still) {
+      stills.add(mount);
+      mount.style.removeProperty('min-height');
+    } else {
+      stills.delete(mount);
+    }
     purgePlot(mount);
     readiness.set(
       mount,
@@ -416,12 +459,12 @@ export function createOutputRenderer(
       window.requestAnimationFrame(() => measure(item, mount));
     } else {
       // Until the content has loaded the box keeps the height last drawn for it.
-      const known = options.sizes?.known(item.contentHash);
+      const known = still ? undefined : options.sizes?.known(item.contentHash);
       if (known && !held) {
         mount.style.setProperty('min-height', `${known}px`);
       }
       whenVisible(mount, () => {
-        void fill(item, mount).finally(() => settle.get(mount)?.());
+        void fill(item, mount, still).finally(() => settle.get(mount)?.());
       });
     }
   };

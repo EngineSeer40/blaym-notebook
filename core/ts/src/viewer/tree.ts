@@ -9,6 +9,7 @@
 import { curveBumpY, line } from 'd3';
 import type { ContextEntry } from './context';
 import { LABELS } from './context';
+import { SHOW_AUTHORS } from './authors';
 import { cellName } from './cellname';
 import type { CellNamer } from './cellname';
 import type { IFocusItem } from './focus';
@@ -990,7 +991,38 @@ export function createTree(
     h.textContent = text;
     return h;
   };
-  legend.append(heading('Marker kinds'));
+  const boxes = new Map<string, HTMLInputElement>();
+  const changed = () => {
+    options.onHiddenChange?.([...hidden]);
+    relayout();
+    invalidate();
+  };
+  const setAll = (show: boolean) => {
+    for (const [kind, box] of boxes) {
+      box.checked = show;
+      if (show) {
+        hidden.delete(kind);
+      } else {
+        hidden.add(kind);
+      }
+    }
+    changed();
+  };
+  const kindsHead = document.createElement('div');
+  kindsHead.className = 'bv-tree-legend-head';
+  const kindsTitle = heading('Marker kinds');
+  kindsHead.append(kindsTitle);
+  for (const [text, show] of [
+    ['Show all', true],
+    ['Hide all', false]
+  ] as const) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = text;
+    btn.addEventListener('click', () => setAll(show));
+    kindsHead.append(btn);
+  }
+  legend.append(kindsHead);
   for (const kind of DRAWN_KINDS) {
     const label = document.createElement('label');
     const box = document.createElement('input');
@@ -1002,10 +1034,9 @@ export function createTree(
       } else {
         hidden.add(kind);
       }
-      options.onHiddenChange?.([...hidden]);
-      relayout();
-      invalidate();
+      changed();
     });
+    boxes.set(kind, box);
     const text = document.createElement('span');
     text.textContent =
       kind === 'ai_edit'
@@ -1016,17 +1047,19 @@ export function createTree(
     label.append(box, kindIcon(kind), text);
     legend.append(label);
   }
-  legend.append(heading('Author'));
-  for (const [text, icon] of [
-    ['User or unknown: nothing added', kindIcon('insert')],
-    ['AI, known: sparkle corner', kindIcon('run_error', true)],
-    ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
-  ] as const) {
-    const row = document.createElement('div');
-    const span = document.createElement('span');
-    span.textContent = text;
-    row.append(icon, span);
-    legend.append(row);
+  if (SHOW_AUTHORS) {
+    legend.append(heading('Author'));
+    for (const [text, icon] of [
+      ['User or unknown: nothing added', kindIcon('insert')],
+      ['AI, known: sparkle corner', kindIcon('run_error', true)],
+      ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
+    ] as const) {
+      const row = document.createElement('div');
+      const span = document.createElement('span');
+      span.textContent = text;
+      row.append(icon, span);
+      legend.append(row);
+    }
   }
   legendBtn.addEventListener('click', () => {
     legend.hidden = !legend.hidden;

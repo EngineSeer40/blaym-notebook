@@ -7,6 +7,7 @@
  * height). Reads the entries and the focus state; changes nothing but through
  * the session.
  */
+import { SHOW_AUTHORS } from './authors';
 import type { ContextEntry } from './context';
 import type { Session } from './session';
 import { versions as versionItems } from './modes';
@@ -104,6 +105,9 @@ const QUIET_UNKNOWN = /^(run_|chat_|kernel_|snapshot$|branch_|gap$)/;
 
 /** The author chip; absent for an unknown author on run, chat, snapshot and kernel rows. */
 function authorChip(item: VersionItem): HTMLElement | null {
+  if (!SHOW_AUTHORS) {
+    return null;
+  }
   if (item.author === 'unknown' && QUIET_UNKNOWN.test(item.kind)) {
     return null;
   }

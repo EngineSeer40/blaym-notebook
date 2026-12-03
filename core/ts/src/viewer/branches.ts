@@ -117,9 +117,6 @@ export function createBranchControl(
     if (session.switching()) {
       return 'switching…';
     }
-    if (view.mode !== 'lookingBack') {
-      return 'Look back at a moment in the history first';
-    }
     if (view.shown?.result.status !== 'ok') {
       return 'Loading the notebook…';
     }
@@ -227,6 +224,15 @@ export function createBranchControl(
     const viewed = all.find(r => r.branchId === session.view().branchId);
     button.textContent = `${viewed ? viewed.label : 'branch'}${viewed?.recording ? ' ●' : ''} ▾`;
     button.title = viewed?.recording ? 'The branch being recorded' : '';
+    // The toolbar section's caption names the viewed branch (the section wraps `slot`).
+    const caption = slot
+      .closest('.bv-section')
+      ?.querySelector('.bv-section-caption');
+    if (caption) {
+      caption.textContent = viewed
+        ? `${viewed.recording ? 'On branch' : 'Previewing branch'}: ${viewed.label}`
+        : 'Branch';
+    }
     switchBtn.hidden = !viewed || viewed.recording;
     switchBtn.disabled = session.switching();
     editBtn.hidden = !viewed;

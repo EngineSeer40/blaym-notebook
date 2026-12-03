@@ -37,7 +37,10 @@ function svg(tag: string, attrs: Record<string, string>): SVGElement {
 }
 
 /** The strip of one item: the grey bar and a tick for each of its marks. */
-export function changeStrip(item: VersionItem): SVGElement {
+export function changeStrip(
+  item: VersionItem,
+  counts?: { added: number; removed: number } | null
+): SVGElement {
   const strip = svg('svg', {
     class: 'bv-strip',
     width: String(STRIP_WIDTH),
@@ -53,20 +56,35 @@ export function changeStrip(item: VersionItem): SVGElement {
       rx: '3'
     })
   );
+  // The counts are the row's `+n \u2212m`, known for one cell: with removals the
+  // blue tick gets a red one to its right (red alone when nothing was added).
+  const split = counts && counts.removed > 0 && item.marks.length === 1;
   for (const mark of item.marks) {
     const x = Math.min(
       STRIP_WIDTH - TICK_WIDTH,
       Math.max(0, mark.at * STRIP_WIDTH - TICK_WIDTH / 2)
     );
-    strip.append(
-      svg('rect', {
-        class: `bv-tick bv-tick-${mark.tone}`,
-        x: x.toFixed(1),
-        y: '2',
-        width: String(TICK_WIDTH),
-        height: String(STRIP_HEIGHT - 4)
-      })
-    );
+    const tick = (tone: string, at: number) =>
+      strip.append(
+        svg('rect', {
+          class: `bv-tick bv-tick-${tone}`,
+          x: at.toFixed(1),
+          y: '2',
+          width: String(TICK_WIDTH),
+          height: String(STRIP_HEIGHT - 4)
+        })
+      );
+    if (split && mark.tone === 'changed') {
+      if (counts.added > 0) {
+        const left = Math.min(STRIP_WIDTH - 2 * TICK_WIDTH, x);
+        tick('changed', left);
+        tick('removed', left + TICK_WIDTH);
+      } else {
+        tick('removed', x);
+      }
+    } else {
+      tick(mark.tone, x);
+    }
   }
   return strip;
 }
@@ -215,14 +233,15 @@ function createRowDetails(deps: RowDeps) {
     }
     const before = allBefore.slice(0, MAX_PICTURES);
     const after = allAfter.slice(0, MAX_PICTURES);
-    const cut = allBefore.length + allAfter.length - before.length - after.length;
+    const cut =
+      allBefore.length + allAfter.length - before.length - after.length;
     const pair = div('bv-rd-thumbs bv-rd-loading');
     const mounts: HTMLElement[] = [];
     const column = (items: typeof before, cls: string) => {
       const col = div(`bv-rd-thumb ${cls}`);
       for (const item of items) {
         const mount = div('bv-rd-thumb-mount');
-        deps.render(item, mount);
+        deps.render(item, mount, { still: true });
         mounts.push(mount);
         col.append(mount);
       }
@@ -340,7 +359,14 @@ function createRowDetails(deps: RowDeps) {
     return box;
   }
 
+  /** Set by the list: redraws its rows once a diff has loaded. */
+  let redrawList = () => {};
+
   function result(item: VersionItem): string | null {
+    // A drawn code row reads its diff (once) so its counts show while it is closed.
+    if (CODE_KINDS.has(item.kind)) {
+      load(item, () => redrawList());
+    }
     const d = diffs.get(keyOf(item));
     const loaded = d && d !== 'loading' ? d : undefined;
     if (item.kind.startsWith('run_')) {
@@ -363,8 +389,19 @@ function createRowDetails(deps: RowDeps) {
     return null;
   }
 
+  function counts(
+    item: VersionItem
+  ): { added: number; removed: number } | null {
+    const d = diffs.get(keyOf(item));
+    return d && d !== 'loading' && CODE_KINDS.has(item.kind) ? d : null;
+  }
+
   return {
     result,
+    counts,
+    onLoaded(redraw: () => void) {
+      redrawList = redraw;
+    },
     detail(item: VersionItem, ctx: RowContext): HTMLElement | null {
       if (item.kind === 'session') {
         return sessionPoints(item, ctx);
@@ -412,11 +449,12 @@ export function createChanges(
       !positioned
         ? null
         : item.marks.length > 0
-          ? changeStrip(item)
+          ? changeStrip(item, details?.counts(item))
           : emptyStrip(),
     result: details?.result,
     detail: details?.detail
   });
+  details?.onLoaded(list.refresh);
   return {
     setEntries(entries) {
       held = entries;

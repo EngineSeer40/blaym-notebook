@@ -7,6 +7,9 @@
 import type { AuthorConfidence, AuthorHint } from 'blaym-notebook-types';
 import type { ContextEntry } from './context';
 
+/** Author marking is hidden until S7 fixes it (owner, 2026-12-04; document map C28). */
+export const SHOW_AUTHORS = false;
+
 export interface CellAuthor {
   author: AuthorHint;
   confidence: AuthorConfidence | null;
