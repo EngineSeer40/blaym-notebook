@@ -41,3 +41,7 @@ exclude = ["**/tests"]
 
 [tool.hatch.build.targets.wheel.shared-data]
 "jupyter-config/blaym_kernel.json" = "etc/jupyter/jupyter_server_config.d/blaym_kernel.json"
+
+[tool.pytest.ini_options]
+# Its own test root: the repo's root conftest.py (Jupyter server plugins) is not loaded here.
+testpaths = ["tests"]
