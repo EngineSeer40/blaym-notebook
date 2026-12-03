@@ -6,5 +6,7 @@ Licensed under the Apache License, Version 2.0 (see LICENSE).
 The history viewer page in blaym_notebook/viewer_static (viewer.js) is built from
 this project's own TypeScript and bundles D3 (https://d3js.org, version 7.9.2),
 Copyright 2010-2023 Mike Bostock, licensed under the ISC licence, together with
-its own D3 dependencies (ISC, BSD-3-Clause and similar permissive licences,
-see their packages on npm).
+Plotly.js (https://plotly.com/javascript/, distributed as
+`plotly.js-dist-min` version 4.3.1, Copyright 2016-2024 Plotly Technologies Inc.,
+licensed under the MIT licence), and their dependencies (ISC, MIT, BSD-3-Clause
+and similar permissive licences, see their packages on npm).

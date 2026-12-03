@@ -1007,6 +1007,13 @@ body {
   background: var(--bv-fg);
 }
 
+.bv-out-plotly {
+  width: 100%;
+  min-width: 0;
+  min-height: 240px;
+  color: var(--bv-fg);
+}
+
 .bv-out-placeholder {
   display: flex;
   align-items: center;

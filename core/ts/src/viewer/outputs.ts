@@ -7,6 +7,7 @@
  * Recorded code is never run and no history text is `innerHTML`'d.
  */
 import type { OutputItem } from 'blaym-notebook-types';
+import Plotly from 'plotly.js-dist-min';
 import { crossfade, spinAfter } from './crossfade';
 import { renderOutputText } from './ghost';
 import type { OutputRenderer } from './ghost';
@@ -19,8 +20,31 @@ const IMAGES = ['image/png', 'image/jpeg', 'image/gif'];
 const SVG = 'image/svg+xml';
 const PLAIN = 'text/plain';
 const HTML = 'text/html';
+const PLOTLY = 'application/vnd.plotly.v1+json';
 
 type Bundle = Record<string, unknown>;
+
+interface PlotlyFigure {
+  data: Plotly.Data[];
+  layout: Partial<Plotly.Layout>;
+}
+
+function plotlyFigure(value: unknown): PlotlyFigure | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const figure = value as { data?: unknown; layout?: unknown };
+  if (!Array.isArray(figure.data)) {
+    return undefined;
+  }
+  return {
+    data: figure.data as Plotly.Data[],
+    layout:
+      figure.layout && typeof figure.layout === 'object'
+        ? (figure.layout as Partial<Plotly.Layout>)
+        : {}
+  };
+}
 
 /** What a fetched blob holds: the MIME bundle, or null when it could not be read. */
 async function load(
@@ -138,6 +162,7 @@ export function createOutputRenderer(
   const cache = new Map<string, Promise<Bundle | null>>();
   // The blob URLs of the images drawn into each mount, revoked on release.
   const urls = new Map<HTMLElement, string[]>();
+  const plots = new WeakMap<HTMLElement, HTMLElement>();
   const released = new WeakSet<HTMLElement>();
   let viewer: IntersectionObserver | undefined;
   const waiting = new Map<Element, () => void>();
@@ -149,6 +174,14 @@ export function createOutputRenderer(
   function revoke(mount: HTMLElement): void {
     revokeUrls(urls.get(mount));
     urls.delete(mount);
+  }
+
+  function purgePlot(mount: HTMLElement): void {
+    const plot = plots.get(mount);
+    if (plot) {
+      Plotly.purge(plot);
+      plots.delete(mount);
+    }
   }
 
   function revokeUrls(list: string[] | undefined): void {
@@ -251,6 +284,50 @@ export function createOutputRenderer(
       return;
     }
     // The old picture keeps its blob URL until the new one has taken its place.
+    const figure = plotlyFigure(data[PLOTLY]);
+    if (figure) {
+      const chart = div('bv-out-plotly');
+      // A fixed box: the width follows the panel, the height is the figure's own.
+      const height =
+        typeof figure.layout.height === 'number' ? figure.layout.height : 450;
+      chart.style.height = `${height}px`;
+      chart.setAttribute('role', 'img');
+      chart.setAttribute('aria-label', item.searchText || 'Plotly chart');
+      const olds = Array.from(mount.children);
+      mount.append(chart);
+      try {
+        await Plotly.newPlot(
+          chart,
+          figure.data,
+          { ...figure.layout, height },
+          {
+            responsive: true,
+            displayModeBar: false
+          }
+        );
+      } catch {
+        Plotly.purge(chart);
+        chart.remove();
+        if (released.has(mount)) {
+          return;
+        }
+        const fallback = draw(item, data, mount);
+        if (fallback) {
+          mount.replaceChildren(fallback);
+        }
+        return;
+      }
+      if (released.has(mount)) {
+        Plotly.purge(chart);
+        chart.remove();
+        return;
+      }
+      purgePlot(mount);
+      plots.set(mount, chart);
+      await crossfade(mount, olds, chart, Promise.resolve());
+      measure(item, mount);
+      return;
+    }
     const before = urls.get(mount);
     urls.delete(mount);
     const shown = draw(item, data, mount);
@@ -321,6 +398,7 @@ export function createOutputRenderer(
       item.outputType === 'error' ||
       (item.preview !== '' && item.mimeTypes.every(m => m === PLAIN));
     released.delete(mount);
+    purgePlot(mount);
     readiness.set(
       mount,
       inline
@@ -353,6 +431,7 @@ export function createOutputRenderer(
     viewer?.unobserve(mount);
     settle.get(mount)?.();
     settle.delete(mount);
+    purgePlot(mount);
     revoke(mount);
   };
   render.ready = mount => readiness.get(mount) ?? Promise.resolve();

@@ -1,3 +1,4 @@
+import './plotly-base.css';
 import './viewer.css';
 import { createClient } from './client';
 import type { Backend } from './client';

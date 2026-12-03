@@ -775,7 +775,7 @@ test('end-to-end session', async ({
     page,
     chartAt,
     'from IPython.display import display\n' +
-      `display({'application/vnd.plotly.v1+json': {'data': [], 'layout': {'title': {'text': '${TITLE}'}}}, 'text/plain': 'figure'}, raw=True)`
+      `display({'application/vnd.plotly.v1+json': {'data': [{'type': 'scatter', 'mode': 'lines', 'x': [1, 2], 'y': [1, 4]}], 'layout': {'title': {'text': '${TITLE}'}}}, 'text/plain': 'figure'}, raw=True)`
   );
   await active(page, chartAt);
   await cmd(page, 'notebook:run-cell');
