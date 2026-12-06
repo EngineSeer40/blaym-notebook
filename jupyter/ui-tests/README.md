@@ -1,167 +1,25 @@
-# Integration Testing
+# Galata scenarios
 
-This folder contains the integration tests of the extension.
+The whole test landscape (every layer, triage, known gaps): `docs/test-architecture.md`; what changed on 2026-12-06 and the mapping from the old scenario: `docs/findings/s8d-findings.md`.
 
-They are defined using [Playwright](https://playwright.dev/docs/intro) test runner
-and [Galata](https://github.com/jupyterlab/jupyterlab/tree/main/galata) helper.
+Two scenarios in a real JupyterLab, fully offline, about one minute in all:
 
-The Playwright configuration is defined in [playwright.config.js](./playwright.config.js).
+- `tests/recording.spec.ts`: real edits, runs, rename, outside edit and restart on a new notebook; after each action a snap, and at the end the stored history at every snap must equal what JupyterLab (or the file) held then, outputs included.
+- `tests/branching.spec.ts`: the viewer walked point by point in the tree and the changes list on each branch (the ghost book must equal the stored state at every point), an image, a run and a move checked in the ghost book, then branch from here, switch, Cancel with unsaved edits, search, branch rename and a restart on a branch.
 
-The JupyterLab server configuration to use for the integration test is defined
-in [jupyter_server_test_config.py](./jupyter_server_test_config.py).
+Shared code: `tests/helpers.ts` (JupyterLab actions, service reads, `snap`, `verifyAll`, viewer steps) and `tests/ghost-check.ts` (reading the model, the file and the ghost book; comparisons).
 
-The default configuration will produce video for failing tests and an HTML report.
-
-> There is a UI mode that you may like; see [that video](https://www.youtube.com/watch?v=jF0yA-JLQW0).
-
-## Run the tests
-
-> All commands are assumed to be executed from the root directory
-
-To run the tests, you need to:
-
-1. Compile the extension:
+## Run
 
 ```sh
-jlpm install
-jlpm build:prod
+jupyter/ui-tests/run-galata.sh                       # both scenarios
+BLAYM_SPEC=recording jupyter/ui-tests/run-galata.sh  # one of them
+BLAYM_KEEP=1 jupyter/ui-tests/run-galata.sh          # keep the temporary server folder and results
 ```
 
-> Check the extension is installed in JupyterLab.
+The script builds the extension, starts its own server in a temporary folder and stops it afterwards. `cross-editor.spec.ts` runs only when named (`BLAYM_SPEC=cross-editor`).
 
-2. Install test dependencies (needed only once):
+## Two things to know
 
-```sh
-cd ./ui-tests
-jlpm install
-jlpm playwright install
-cd ..
-```
-
-3. Execute the [Playwright](https://playwright.dev/docs/intro) tests:
-
-```sh
-cd ./ui-tests
-jlpm playwright test
-```
-
-Test results will be shown in the terminal. In case of any test failures, the test report
-will be opened in your browser at the end of the tests execution; see
-[Playwright documentation](https://playwright.dev/docs/test-reporters#html-reporter)
-for configuring that behavior.
-
-## Update the tests snapshots
-
-> All commands are assumed to be executed from the root directory
-
-If you are comparing snapshots to validate your tests, you may need to update
-the reference snapshots stored in the repository. To do that, you need to:
-
-1. Compile the extension:
-
-```sh
-jlpm install
-jlpm build:prod
-```
-
-> Check the extension is installed in JupyterLab.
-
-2. Install test dependencies (needed only once):
-
-```sh
-cd ./ui-tests
-jlpm install
-jlpm playwright install
-cd ..
-```
-
-3. Execute the [Playwright](https://playwright.dev/docs/intro) command:
-
-```sh
-cd ./ui-tests
-jlpm playwright test -u
-```
-
-> Some discrepancy may occurs between the snapshots generated on your computer and
-> the one generated on the CI. To ease updating the snapshots on a PR, you can
-> type `please update playwright snapshots` to trigger the update by a bot on the CI.
-> Once the bot has computed new snapshots, it will commit them to the PR branch.
-
-## Create tests
-
-> All commands are assumed to be executed from the root directory
-
-To create tests, the easiest way is to use the code generator tool of playwright:
-
-1. Compile the extension:
-
-```sh
-jlpm install
-jlpm build:prod
-```
-
-> Check the extension is installed in JupyterLab.
-
-2. Install test dependencies (needed only once):
-
-```sh
-cd ./ui-tests
-jlpm install
-jlpm playwright install
-cd ..
-```
-
-3. Start the server:
-
-```sh
-cd ./ui-tests
-jlpm start
-```
-
-4. Execute the [Playwright code generator](https://playwright.dev/docs/codegen) in **another terminal**:
-
-```sh
-cd ./ui-tests
-jlpm playwright codegen localhost:8888
-```
-
-## Debug tests
-
-> All commands are assumed to be executed from the root directory
-
-To debug tests, a good way is to use the inspector tool of playwright:
-
-1. Compile the extension:
-
-```sh
-jlpm install
-jlpm build:prod
-```
-
-> Check the extension is installed in JupyterLab.
-
-2. Install test dependencies (needed only once):
-
-```sh
-cd ./ui-tests
-jlpm install
-jlpm playwright install
-cd ..
-```
-
-3. Execute the Playwright tests in [debug mode](https://playwright.dev/docs/debug):
-
-```sh
-cd ./ui-tests
-jlpm playwright test --debug
-```
-
-## Upgrade Playwright and the browsers
-
-To update the web browser versions, you must update the package `@playwright/test`:
-
-```sh
-cd ./ui-tests
-jlpm up "@playwright/test"
-jlpm playwright install
-```
+- Each scenario sets `kernels: null, sessions: null`: Galata otherwise answers kernel and session POSTs itself with 201, restarts included, and JupyterLab then never leaves "starting" after a restart (found 2026-12-06, `probes/restart-ab/server-vs-page.spec.ts`).
+- Differences are collected and checked once at the end of a scenario, so one difference never hides the rest. Every click and fill fails after 15 s rather than waiting for the test timeout.

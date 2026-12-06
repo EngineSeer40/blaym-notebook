@@ -9,15 +9,10 @@ import type { CellType, RecorderEvent } from 'blaym-notebook-types';
 export type Json =
   null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type Cancel = () => void;
 export type Disposer = () => void;
 
 export interface Clock {
   nowMs(): number;
-}
-
-export interface Scheduler {
-  setTimeout(fn: () => void, ms: number): Cancel;
 }
 
 export interface Ids {

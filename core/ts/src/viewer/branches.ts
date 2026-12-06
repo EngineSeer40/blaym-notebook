@@ -10,7 +10,9 @@ import type { ContextEntry } from './context';
 import type { Session } from './session';
 import type { Timelines } from './timelines';
 import { formatTime } from './versions';
-import { branchLabel } from './treelayout';
+import { branchLabel } from './tree/layout';
+import { TEST_IDS } from './testids';
+import { el } from './dom';
 
 export interface BranchRow {
   branchId: string;
@@ -62,19 +64,6 @@ export function branchRows(
     });
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className: string,
-  text?: string
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  e.className = className;
-  if (text !== undefined) {
-    e.textContent = text;
-  }
-  return e;
-}
-
 /** Draws the control into `slot` (the toolbar's branch slot). `open` starts it with the dropdown shown. */
 export function createBranchControl(
   slot: HTMLElement,
@@ -87,12 +76,15 @@ export function createBranchControl(
   const box = el('div', 'bv-branches');
   const button = el('button', 'bv-button bv-branch-button');
   button.type = 'button';
+  button.setAttribute('data-testid', TEST_IDS.branchButton);
   button.setAttribute('aria-haspopup', 'listbox');
   const menu = el('div', 'bv-branch-menu');
   menu.setAttribute('role', 'listbox');
+  menu.setAttribute('data-testid', TEST_IDS.branchMenu);
   menu.hidden = true;
   const switchBtn = el('button', 'bv-button bv-branch-switch');
   switchBtn.type = 'button';
+  switchBtn.setAttribute('data-testid', TEST_IDS.branchSwitch);
   switchBtn.textContent = 'switch to this branch';
   switchBtn.title = "Switch the notebook to this branch's latest state";
   switchBtn.addEventListener('click', () =>
@@ -101,12 +93,15 @@ export function createBranchControl(
   const editBtn = el('button', 'bv-button bv-branch-edit', '✎');
   editBtn.type = 'button';
   editBtn.setAttribute('aria-label', 'rename this branch');
+  editBtn.setAttribute('data-testid', TEST_IDS.branchRename);
   editBtn.title = 'Rename this branch';
   // "branch from here": a button that opens an inline name field in its place.
   const fromBtn = el('button', 'bv-button bv-continue', 'branch from here');
   fromBtn.type = 'button';
+  fromBtn.setAttribute('data-testid', TEST_IDS.branchFromHere);
   const nameInput = el('input', 'bv-continue-name');
   nameInput.type = 'text';
+  nameInput.setAttribute('data-testid', TEST_IDS.branchNameField);
   nameInput.setAttribute('aria-label', 'Branch name');
   box.append(button, editBtn, menu, switchBtn, fromBtn);
   slot.replaceChildren(box);
@@ -268,6 +263,7 @@ export function createBranchControl(
           return renameRow(r);
         }
         const row = el('div', 'bv-branch-row');
+        row.setAttribute('data-testid', TEST_IDS.branchRow);
         row.setAttribute('role', 'option');
         row.setAttribute(
           'aria-selected',

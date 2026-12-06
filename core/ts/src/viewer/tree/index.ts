@@ -7,19 +7,43 @@
  * through the session. Vertical only in this version.
  */
 import { curveBumpY, line } from 'd3';
-import type { ContextEntry } from './context';
-import { LABELS } from './context';
-import { SHOW_AUTHORS } from './authors';
-import { cellName } from './cellname';
-import type { CellNamer } from './cellname';
-import type { IFocusItem } from './focus';
-import { renderIcon } from './icons';
-import { createOverview } from './overview';
-import type { Session } from './session';
-import type { Timelines } from './timelines';
-import type { VersionMode } from './modes';
+import type { ContextEntry } from '../context';
+import { LABELS } from '../context';
+import { cellName } from '../cellname';
+import type { CellNamer } from '../cellname';
+import { renderIcon } from '../icons';
+import type { Session } from '../session';
+import type { Timelines } from '../timelines';
+import type { VersionMode } from '../modes';
+import { TEST_IDS } from '../testids';
+import { formatTime } from '../versions';
+import { SLOW_DRAG_POINTS_PER_S } from '../frames';
+import type { Frames } from '../frames';
+import { svg as node } from '../dom';
 import {
-  DRAWN_KINDS,
+  ANIMATE_MS,
+  CHAR_PX,
+  DRAG_HOLD_MS,
+  DRAG_PX,
+  DRAG_WINDOW_MS,
+  EMPTY_WIDTH,
+  FAR,
+  ICON,
+  IN_FLIGHT,
+  LANE_GAP,
+  LANE_ORIGIN,
+  MARGIN,
+  PAD,
+  REACH,
+  ROW_ICON,
+  START_STEP,
+  ZOOM_BUTTON,
+  itemOf,
+  markIcon
+} from './constants';
+import { bindKeys } from './keys';
+import { buildLegend } from './legend';
+import {
   PLAIN,
   binsAt,
   iconKey,
@@ -27,8 +51,9 @@ import {
   layoutTree,
   pickTarget,
   rowsAt
-} from './treelayout';
-import type { TreeBin, TreeLayout, TreeMarker, TreeRow } from './treelayout';
+} from './layout';
+import type { TreeBin, TreeLayout, TreeMarker, TreeRow } from './layout';
+import { createOverview } from './overview';
 import {
   alongOf,
   centerOff,
@@ -41,49 +66,8 @@ import {
   offScreen,
   posOf,
   zoomStep
-} from './treeview';
-import type { Viewport } from './treeview';
-import { formatTime } from './versions';
-import { SLOW_DRAG_POINTS_PER_S } from './frames';
-import type { Frames } from './frames';
-
-/** The icon a marker is drawn with: its key (most notable kind in the item), not its last entry. */
-const markIcon = (key: string) =>
-  key === 'branch' ? 'branch_point' : key === 'ai_edit' ? 'edit' : iconKey(key);
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-/** The zoom the tree opens at, in pixels per position. */
-const START_STEP = 12;
-/** The far-jump animation, in milliseconds. */
-const ANIMATE_MS = 250;
-/** A far jump is animated only when it is longer than this, in pixels. */
-const FAR = 40;
-/** One zoom button press, as a factor. */
-const ZOOM_BUTTON = 1.5;
-/** A held arrow steps this many times a second. */
-const KEY_RATE = 30;
-/** A held arrow waits this long (milliseconds) before it starts repeating, like OS key repeat. */
-const KEY_REPEAT_DELAY_MS = 400;
-const LEGEND_ICON = 22;
-/** A requested step counts as in flight for this long, in milliseconds. */
-const IN_FLIGHT = 600;
-/** The window drag speed is measured over, and how long after a crossing the view counts as moving. */
-const DRAG_WINDOW_MS = 300;
-const DRAG_HOLD_MS = 1000;
-/** A press that moves further than this is a drag. */
-const DRAG_PX = 4;
-const PAD = 20;
-const LANE_ORIGIN = 26;
-const LANE_GAP = 32;
-/** The icon's box; its badge is two thirds of it, about 22 px. */
-const ICON = 33;
-const ROW_ICON = 21;
-/** The section drawn beyond the visible part, in pixels. */
-const MARGIN = 240;
-/** How near a pointer must be to a badge or a lane, in pixels. */
-const REACH = 12;
-const CHAR_PX = 6.6;
-const EMPTY_WIDTH = 280;
+} from './viewport';
+import type { Viewport } from './viewport';
 
 export interface TreeOptions {
   /** Opening zoom in pixels per position, and the opening scroll: `oldest`, or an offset in pixels (default: the newest end). For the harness. */
@@ -107,27 +91,6 @@ export interface TreeView {
   setMode(mode: VersionMode): void;
 }
 
-function node<K extends keyof SVGElementTagNameMap>(
-  tag: K,
-  attrs: Record<string, string | number>,
-  cls?: string
-): SVGElementTagNameMap[K] {
-  const e = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    e.setAttribute(k, String(v));
-  }
-  if (cls) {
-    e.setAttribute('class', cls);
-  }
-  return e;
-}
-
-const itemOf = (m: TreeMarker): IFocusItem => ({
-  firstTick: m.firstTick,
-  lastTick: m.tick,
-  kind: m.entry.kind
-});
-
 export function createTree(
   target: HTMLElement,
   session: Session,
@@ -140,10 +103,12 @@ export function createTree(
     lanes: [],
     connectors: [],
     laneCount: 0,
-    size: 0
+    size: 0,
+    steps: new Map(),
+    stepTicks: new Map(),
+    lineMarkers: new Map()
   };
   let bins: TreeBin[] = [];
-  let byBranch = new Map<string, TreeMarker[]>();
   let stickies: [string, number][] = [];
   const hidden = new Set(options.hidden ?? []);
   let rows: TreeRow[] = [];
@@ -197,7 +162,9 @@ export function createTree(
   };
   const zoomOut = button('\u2212', 'Zoom out');
   const zoomIn = button('+', 'Zoom in');
+  zoomIn.setAttribute('data-testid', TEST_IDS.treeZoomIn);
   const fit = button('fit', 'Fit the whole history');
+  fit.setAttribute('data-testid', TEST_IDS.treeFit);
   const legendBtn = button('Legend', 'Show the marker kinds');
   legendBtn.setAttribute('aria-pressed', String(options.legend === true));
   bar.append(zoomOut, zoomIn, fit, legendBtn);
@@ -213,6 +180,7 @@ export function createTree(
   offBtn.hidden = true;
   const scroll = document.createElement('div');
   scroll.className = 'bv-tree-scroll';
+  scroll.setAttribute('data-testid', TEST_IDS.treeScroll);
   const inner = document.createElement('div');
   inner.className = 'bv-tree-inner';
   const svg = node('svg', { width: '100%' }, 'bv-tree-svg');
@@ -395,9 +363,6 @@ export function createTree(
         continue;
       }
       const x = g.laneX(m.lane);
-      if (PLAIN.has(m.key) || hidden.has(iconKey(m.key))) {
-        continue;
-      }
       if (selected && selected.firstTick === m.tick) {
         out.push(node('circle', { cx: x, cy: y, r: 14 }, 'bv-tree-ring'));
       }
@@ -411,6 +376,7 @@ export function createTree(
       icon.setAttribute('y', String(y - ICON / 2));
       icon.classList.add('bv-tree-badge');
       icon.setAttribute('data-tick', String(m.tick));
+      icon.setAttribute('data-testid', TEST_IDS.treeMarker);
       out.push(icon);
     }
 
@@ -452,6 +418,7 @@ export function createTree(
         `bv-tree-row${r.key === 'branch' ? ' bv-tree-branch' : ''}${isSel ? ' bv-tree-row-sel' : ''}`
       );
       text.setAttribute('data-tick', String(r.marker.tick));
+      text.setAttribute('data-testid', TEST_IDS.treeMarker);
       text.setAttribute('data-branch', r.marker.branchId);
       const room = r.more ? maxChars - 5 : maxChars;
       text.textContent =
@@ -530,10 +497,6 @@ export function createTree(
       id => timelines.own(id),
       mode
     );
-    byBranch = new Map();
-    for (const m of layout.markers) {
-      byBranch.set(m.branchId, [...(byBranch.get(m.branchId) ?? []), m]);
-    }
     if (!opened && layout.size > 0) {
       opened = true;
       const v = vp();
@@ -922,148 +885,24 @@ export function createTree(
     }
   });
 
-  // Keys, anywhere on the page but in a text field: Up and Down one point on the viewed line (a held key repeats on the tree's own timer), Home and End its ends, Escape back to now.
-  let keyDir: 1 | -1 | 0 = 0;
-  let keyTimer = 0;
-  let keyDelay = 0;
-  const stopKey = () => {
-    keyDir = 0;
-    window.clearTimeout(keyDelay);
-    window.clearInterval(keyTimer);
-  };
-  const inField = (t: EventTarget | null) =>
-    t instanceof HTMLElement &&
-    (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
-  document.addEventListener('keydown', ev => {
-    if (
-      layout.size === 0 ||
-      !root.isConnected ||
-      root.offsetParent === null ||
-      ev.defaultPrevented ||
-      ev.ctrlKey ||
-      ev.metaKey ||
-      ev.altKey ||
-      inField(ev.target)
-    ) {
-      return;
-    }
-    const view = session.view();
-    const ticks = lineTicks();
-    if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
-      ev.preventDefault();
-      const dir = ev.key === 'ArrowUp' ? 1 : -1;
-      if (ev.repeat || keyDir === dir) {
-        return;
-      }
-      stopKey();
-      keyDir = dir;
-      stepTick(dir);
-      keyDelay = window.setTimeout(() => {
-        keyTimer = window.setInterval(() => stepTick(dir), 1000 / KEY_RATE);
-      }, KEY_REPEAT_DELAY_MS);
-    } else if (ev.key === 'Home' || ev.key === 'End') {
-      ev.preventDefault();
-      const tick = ev.key === 'Home' ? ticks[ticks.length - 1] : ticks[0];
+  bindKeys({
+    session,
+    root,
+    hasLayout: () => layout.size > 0,
+    stepTick,
+    lineTicks,
+    now,
+    reveal: () => {
       reveal = true;
-      if (tick !== undefined) {
-        requested = { tick, at: now() };
-        session.focus.goto(view.branchId, tick);
-      }
-    } else if (ev.key === 'Escape') {
-      ev.preventDefault();
-      reveal = true;
-      session.backToNow();
+    },
+    setRequested: r => {
+      requested = r;
     }
   });
-  document.addEventListener('keyup', stopKey);
-  window.addEventListener('blur', stopKey);
 
-  // The Legend: one checkbox per drawn kind and the author key.
-  const kindIcon = (kind: string, ai = false, guess = false) =>
-    renderIcon(
-      kind === 'ai_edit' ? 'edit' : kind === 'branch' ? 'branch_point' : kind,
-      ai || kind === 'ai_edit' ? 'ai' : null,
-      guess ? 'guess' : ai || kind === 'ai_edit' ? 'known' : null,
-      LEGEND_ICON
-    );
-  const heading = (text: string) => {
-    const h = document.createElement('h4');
-    h.textContent = text;
-    return h;
-  };
-  const boxes = new Map<string, HTMLInputElement>();
-  const changed = () => {
-    options.onHiddenChange?.([...hidden]);
+  buildLegend(legend, legendBtn, hidden, options.onHiddenChange, () => {
     relayout();
     invalidate();
-  };
-  const setAll = (show: boolean) => {
-    for (const [kind, box] of boxes) {
-      box.checked = show;
-      if (show) {
-        hidden.delete(kind);
-      } else {
-        hidden.add(kind);
-      }
-    }
-    changed();
-  };
-  const kindsHead = document.createElement('div');
-  kindsHead.className = 'bv-tree-legend-head';
-  const kindsTitle = heading('Marker kinds');
-  kindsHead.append(kindsTitle);
-  for (const [text, show] of [
-    ['Show all', true],
-    ['Hide all', false]
-  ] as const) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.textContent = text;
-    btn.addEventListener('click', () => setAll(show));
-    kindsHead.append(btn);
-  }
-  legend.append(kindsHead);
-  for (const kind of DRAWN_KINDS) {
-    const label = document.createElement('label');
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = !hidden.has(kind);
-    box.addEventListener('change', () => {
-      if (box.checked) {
-        hidden.delete(kind);
-      } else {
-        hidden.add(kind);
-      }
-      changed();
-    });
-    boxes.set(kind, box);
-    const text = document.createElement('span');
-    text.textContent =
-      kind === 'ai_edit'
-        ? 'AI code change'
-        : kind === 'branch'
-          ? 'Branch'
-          : (LABELS[kind] ?? kind);
-    label.append(box, kindIcon(kind), text);
-    legend.append(label);
-  }
-  if (SHOW_AUTHORS) {
-    legend.append(heading('Author'));
-    for (const [text, icon] of [
-      ['User or unknown: nothing added', kindIcon('insert')],
-      ['AI, known: sparkle corner', kindIcon('run_error', true)],
-      ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
-    ] as const) {
-      const row = document.createElement('div');
-      const span = document.createElement('span');
-      span.textContent = text;
-      row.append(icon, span);
-      legend.append(row);
-    }
-  }
-  legendBtn.addEventListener('click', () => {
-    legend.hidden = !legend.hidden;
-    legendBtn.setAttribute('aria-pressed', String(!legend.hidden));
   });
 
   const onMoved = () => {

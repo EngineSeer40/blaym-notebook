@@ -3,7 +3,7 @@
 The chain is kernel id, then the session manager (its notebook path), then the registry (path to
 notebook record). It is made **lazily**, on the first run request of a kernel: when Jupyter
 announces a kernel start the session record may not exist yet. Only registered notebooks whose
-recording is on are bound. A binding follows a rename (`rename_path`; a rename is not a new notebook) and is
+recording is on are bound. A kernel binding follows a rename (`rename_path`; a rename is not a new notebook) and is
 dropped when recording is switched off or the kernel goes away.
 """
 

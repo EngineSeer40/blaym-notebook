@@ -8,7 +8,7 @@
  */
 import { initialState, navigator } from '../navigation';
 import type { INavState, IView, NavInput, NavRequest } from '../navigation';
-import type { Cancel } from '../recording/types';
+import type { Cancel } from '../shared/schedule';
 import type { Client } from './client';
 import { ClientError } from './host';
 import type { SwitchAnswer } from './host';

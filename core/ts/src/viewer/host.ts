@@ -4,7 +4,7 @@
  * `window.parent`, or to an injected port in tests. No token is ever sent or
  * asked for: the host signs requests in itself.
  */
-import type { Cancel, Scheduler } from '../recording/types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 /** What a failed read rejects with, in the style of the recorder's `TransportError`. */
 export class ClientError extends Error {

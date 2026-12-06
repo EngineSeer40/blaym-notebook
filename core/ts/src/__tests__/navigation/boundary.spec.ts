@@ -35,8 +35,8 @@ function allowed(spec: string): boolean {
   if (spec === 'blaym-notebook-types') {
     return true;
   }
-  // Only siblings inside src/navigation/.
-  return /^\.\/[A-Za-z0-9_-]+$/.test(spec);
+  // Only siblings inside src/navigation/ and src/shared/.
+  return /^(\.\/|\.\.\/shared\/)[A-Za-z0-9_-]+$/.test(spec);
 }
 
 describe('src/navigation stays free of UI and outside code', () => {

@@ -25,9 +25,9 @@ import type {
   TimelineIndexRequest,
   TimelineIndexResponse
 } from 'blaym-notebook-types';
-import { ROUTES, routePath } from '../recording/routes';
-import type { RouteName } from '../recording/routes';
-import type { Cancel, Scheduler } from '../recording/types';
+import { ROUTES, routePath } from '../shared/routes';
+import type { RouteName } from '../shared/routes';
+import type { Cancel, Scheduler } from '../shared/schedule';
 import { ClientError } from './host';
 import type { HostChannel, RequestParams, StreamSink } from './host';
 

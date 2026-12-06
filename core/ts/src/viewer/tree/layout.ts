@@ -5,8 +5,8 @@
  * placed by step and never by clock time. No DOM, no pixels, no orientation.
  */
 import type { HistoryOutline } from 'blaym-notebook-types';
-import type { ContextEntry } from './context';
-import { versions, type VersionMode } from './modes';
+import type { ContextEntry } from '../context';
+import { versions, type VersionMode } from '../modes';
 
 /** Text rows are at least this many pixels apart (the renderer turns it into pos with the zoom). */
 export const ROW_GAP = 42;

@@ -4,6 +4,7 @@ import type {
   AuthorHint,
   TimelineIndexResponse
 } from 'blaym-notebook-types';
+import { el } from './dom';
 
 /** One row of the timeline index. `kind` is a string: it may be one this viewer does not know. */
 export interface ContextEntry {
@@ -60,21 +61,6 @@ export const LABELS: Record<string, string> = {
   snapshot: 'Snapshot',
   other: 'Other change'
 };
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (className) {
-    e.className = className;
-  }
-  if (text !== undefined) {
-    e.textContent = text;
-  }
-  return e;
-}
 
 export function chip(text: string, tone: string): HTMLElement {
   return el('span', `bv-chip bv-chip-${tone}`, text);

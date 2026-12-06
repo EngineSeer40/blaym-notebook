@@ -10,6 +10,7 @@ import type { AboutLabel } from './about';
 import { renderIcon } from './icons';
 import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from '../logo';
 import type { VersionMode } from './modes';
+import { TEST_IDS } from './testids';
 
 export type ShellStatus = 'live' | 'ghost' | 'catchingUp' | 'disconnected';
 
@@ -132,6 +133,7 @@ export function createShell(root: HTMLElement): Shell {
   const card = div('bv-card');
   const header = div('bv-header');
   const name = div('bv-notebook-name');
+  name.setAttribute('data-testid', TEST_IDS.notebookName);
   const nameText = document.createElement('span');
   name.append(notebookIcon(), nameText);
   const status = div('bv-status');
@@ -151,6 +153,7 @@ export function createShell(root: HTMLElement): Shell {
   const find = document.createElement('input');
   find.type = 'search';
   find.className = 'bv-search';
+  find.setAttribute('data-testid', TEST_IDS.searchInput);
   find.placeholder = 'history…';
   find.setAttribute('aria-label', 'search history');
   let searched: (text: string) => void = () => undefined;
@@ -217,6 +220,10 @@ export function createShell(root: HTMLElement): Shell {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'bv-tab';
+    b.setAttribute(
+      'data-testid',
+      view === 'tree' ? TEST_IDS.tabTree : TEST_IDS.tabChanges
+    );
     b.textContent = text;
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => viewChanged(view));

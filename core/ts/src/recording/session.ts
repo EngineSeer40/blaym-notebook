@@ -18,15 +18,8 @@ import type { OutboxReport } from './outbox';
 import { Reconciler } from './reconcile';
 import type { Transport } from './transport';
 import { TypingGrouper } from './typing';
-import type {
-  AuthorMark,
-  AuthorSignals,
-  Clock,
-  EventDraft,
-  Ids,
-  NotebookView,
-  Scheduler
-} from './types';
+import type { AuthorMark, AuthorSignals, Clock, EventDraft, Ids, NotebookView } from './types';
+import type { Scheduler } from '../shared/schedule';
 import { readView } from './view';
 
 export type RecorderState =

@@ -4,7 +4,7 @@ import type { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { INotebookTracker } from '@jupyterlab/notebook';
 import { Widget } from '@lumino/widgets';
-import { JP_VARIABLES } from 'blaym-notebook-core';
+import { JP_VARIABLES, TEST_IDS } from 'blaym-notebook-core';
 import type { Described } from './status';
 import type { SwitchResult } from './switch';
 
@@ -145,6 +145,7 @@ export class HistoryViews {
     const { app, themeManager } = this.deps;
     const iframe = document.createElement('iframe');
     iframe.className = 'blaym-history-frame';
+    iframe.setAttribute('data-testid', TEST_IDS.historyFrame);
     iframe.style.cssText = 'width:100%;height:100%;border:0;';
     iframe.src = url;
     const content = new Widget({ node: iframe });

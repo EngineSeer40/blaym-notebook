@@ -6,8 +6,8 @@ import {
   followOff,
   offForAnchor,
   posOf
-} from '../../viewer/treeview';
-import type { Viewport } from '../../viewer/treeview';
+} from '../../viewer/tree/viewport';
+import type { Viewport } from '../../viewer/tree/viewport';
 
 describe('treeview mapping', () => {
   const base = { size: 101, step: 12, length: 300, pad: 20 };

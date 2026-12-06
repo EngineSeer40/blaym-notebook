@@ -1,6 +1,11 @@
 import { Widget } from '@lumino/widgets';
 import type { AboutLabel } from 'blaym-notebook-core';
-import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from 'blaym-notebook-core';
+import {
+  LOGO_OFFSET,
+  LOGO_PATHS,
+  LOGO_VIEWBOX,
+  TEST_IDS
+} from 'blaym-notebook-core';
 import type { Described } from './status';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -64,6 +69,7 @@ export class StatusPill extends Widget {
   constructor(actions: PillActions) {
     super({ node: document.createElement('span') });
     this.addClass('blaym-status');
+    this.node.setAttribute('data-testid', TEST_IDS.statusBar);
     this.addClass('blaym-pill');
     const name = document.createElement('span');
     name.className = 'blaym-name';
@@ -75,7 +81,9 @@ export class StatusPill extends Widget {
     knob.className = 'blaym-knob';
     this.toggle.append(knob);
     this.toggle.setAttribute('role', 'switch');
+    this.toggle.setAttribute('data-testid', TEST_IDS.statusToggle);
     this.toggle.addEventListener('click', () => actions.toggle());
+    this.history.setAttribute('data-testid', TEST_IDS.historyButton);
     this.history.addEventListener('click', () => actions.history());
     this.here.addEventListener('click', () => actions.recordHere());
     this.node.append(

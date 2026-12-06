@@ -4,7 +4,7 @@ import type {
   OpenGap
 } from 'blaym-notebook-types';
 import type { Transport } from './transport';
-import type { Cancel, Scheduler } from './types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 export interface HeartbeatOptions {
   transport: Transport;

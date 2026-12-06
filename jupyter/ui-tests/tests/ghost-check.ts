@@ -18,9 +18,18 @@ export interface CellFp {
   code: string;
   count: number | null;
   outputs: OutFp[];
+  /** The cell's raw nbformat outputs (the model and the file give them). */
+  raw?: Any[];
 }
 export interface Checkpoint {
   name: string;
+  tick: number;
+  cells: CellFp[];
+}
+/** A named moment of a scenario: the tip of the root line and what the cells held then. */
+export interface Snap {
+  name: string;
+  branchId: string;
   tick: number;
   cells: CellFp[];
 }
@@ -109,7 +118,8 @@ export function readModel(page: Any): Promise<CellFp[]> {
         type: c.type,
         code: c.code,
         count: c.count,
-        outputs: c.raw.map(outputFp)
+        outputs: c.raw.map(outputFp),
+        raw: c.raw
       }))
     );
 }
@@ -122,7 +132,8 @@ export function fileCells(content: Any): CellFp[] {
     type: String(c.cell_type),
     code: text(c.source),
     count: c.cell_type === 'code' ? (c.execution_count ?? null) : null,
-    outputs: (c.outputs ?? []).map(outputFp)
+    outputs: (c.outputs ?? []).map(outputFp),
+    raw: c.cell_type === 'code' ? (c.outputs ?? []) : []
   }));
 }
 
@@ -168,8 +179,7 @@ export function readGhost(page: Any): Promise<CellFp[]> {
             : 'img:not decoded';
         } else if (plotly?.querySelector('svg.main-svg')) {
           fp =
-            'plotly:' +
-            (plotly.getAttribute('aria-label') ?? 'Plotly chart');
+            'plotly:' + (plotly.getAttribute('aria-label') ?? 'Plotly chart');
         } else if (table) {
           fp =
             'table:' +
@@ -194,7 +204,64 @@ export function readGhost(page: Any): Promise<CellFp[]> {
   });
 }
 
+/** One cell of the light comparison: type (code or text), code and its output types. */
+export interface LightCell {
+  type: string;
+  code: string;
+  outs: string[];
+}
+
+/**
+ * What the ghost book shows without waiting for output blobs: per card, the type, the code
+ * and the `data-output-type` of each output item. Poll it while the book is still drawing.
+ */
+export function readGhostLight(page: Any): Promise<LightCell[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('.bv-gcell:not(.bv-mark-ghost)')].map(c => ({
+      type: c.classList.contains('bv-gcell-text') ? 'text' : 'code',
+      code: c.querySelector('.bv-gcell-code')?.textContent ?? '',
+      outs: [...c.querySelectorAll('.bv-out-item')].map(
+        m => m.getAttribute('data-output-type') ?? ''
+      )
+    }))
+  );
+}
+
+/** The light cells of a stored `/state` notebook. */
+export const lightOfStored = (cells: Any[]): LightCell[] =>
+  cells.map(c => ({
+    type: c.cellType === 'code' ? 'code' : 'text',
+    code: String(c.code),
+    outs:
+      c.cellType === 'code'
+        ? c.outputs.flatMap((g: Any) => g.items.map((i: Any) => i.outputType))
+        : []
+  }));
+
+/** The light cells of a snap's cells (raw outputs from the page). */
+export const lightOfFp = (cells: CellFp[]): LightCell[] =>
+  cells.map(c => ({
+    type: c.type === 'code' ? 'code' : 'text',
+    code: c.code,
+    outs: c.type === 'code' ? c.outputs.map(o => o.type) : []
+  }));
+
 const flat = (s: string) => s.replace(/\s+/g, '');
+
+/** Differences between two light reads, one line each. */
+export function compareLight(
+  step: string,
+  want: LightCell[],
+  got: LightCell[]
+): string[] {
+  const w = want.map(c => `${c.type}|${flat(c.code)}|${c.outs.join(',')}`);
+  const g = got.map(c => `${c.type}|${flat(c.code)}|${c.outs.join(',')}`);
+  return JSON.stringify(w) === JSON.stringify(g)
+    ? []
+    : [
+        `[${step}] ghost cards: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`
+      ];
+}
 
 /**
  * Differences, one line each: step, cell, field, expected, got.
@@ -249,6 +316,95 @@ export function compare(step: string, want: CellFp[], got: CellFp[]): string[] {
         say(at, `output ${k} (${o.type})`, o.fp, x.fp);
       }
     });
+  }
+  return bad;
+}
+
+const asText = (v: unknown): string =>
+  Array.isArray(v) ? v.join('') : typeof v === 'string' ? v : '';
+
+/**
+ * Stored outputs of every cell against raw nbformat outputs (one list per cell): the same
+ * number, order and type; display data with the same mime keys; a stream or a result with
+ * the start of its text in the stored preview; an error with its name. Returns differences.
+ */
+export function compareOutputs(recorded: Any[], live: Any[][]): string[] {
+  const bad: string[] = [];
+  if (recorded.length !== live.length) {
+    return [`cell count ${recorded.length} != live ${live.length}`];
+  }
+  recorded.forEach((cell: Any, i: number) => {
+    const items: Any[] = cell.outputs.flatMap((g: Any) => g.items);
+    const want = live[i];
+    if (items.length !== want.length) {
+      bad.push(
+        `cell ${i}: ${items.length} recorded outputs, live ${want.length}`
+      );
+      return;
+    }
+    items.forEach((it: Any, k: number) => {
+      const w = want[k];
+      const at = `cell ${i} output ${k}`;
+      if (it.outputType !== w.output_type) {
+        bad.push(`${at}: type ${it.outputType} != live ${w.output_type}`);
+        return;
+      }
+      if (w.output_type === 'error') {
+        if (!String(it.preview).includes(String(w.ename))) {
+          bad.push(`${at}: error name ${w.ename} not in preview`);
+        }
+        return;
+      }
+      if (w.output_type !== 'stream') {
+        const keys = Object.keys(w.data ?? {}).sort();
+        if (JSON.stringify([...it.mimeTypes].sort()) !== JSON.stringify(keys)) {
+          bad.push(`${at}: mime ${it.mimeTypes} != live ${keys}`);
+        }
+      }
+      const plain =
+        w.output_type === 'stream'
+          ? asText(w.text)
+          : asText(w.data?.['text/plain']);
+      const start = plain.trim().slice(0, 20);
+      if (start && !String(it.preview).includes(start)) {
+        bad.push(`${at}: preview lacks live text "${start}"`);
+      }
+    });
+  });
+  return bad;
+}
+
+/** Stored cells (a `/state` notebook) against what a snap expected: count, type, code, outputs. */
+export function compareStored(
+  name: string,
+  want: CellFp[],
+  stored: Any[]
+): string[] {
+  const bad: string[] = [];
+  if (want.length !== stored.length) {
+    bad.push(
+      `[${name}] cell count: expected ${want.length}, got ${stored.length}`
+    );
+  }
+  for (let i = 0; i < Math.min(want.length, stored.length); i++) {
+    if (want[i].type !== stored[i].cellType) {
+      bad.push(
+        `[${name}] cell ${i}: type: expected ${want[i].type}, got ${stored[i].cellType}`
+      );
+    }
+    if (flat(want[i].code) !== flat(stored[i].code)) {
+      bad.push(
+        `[${name}] cell ${i}: code: expected ${JSON.stringify(want[i].code)}, got ${JSON.stringify(stored[i].code)}`
+      );
+    }
+  }
+  if (want.length === stored.length) {
+    bad.push(
+      ...compareOutputs(
+        stored,
+        want.map(c => c.raw ?? [])
+      ).map(m => `[${name}] ${m}`)
+    );
   }
   return bad;
 }

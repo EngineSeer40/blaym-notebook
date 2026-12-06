@@ -16,7 +16,7 @@ import {
   ROUTES,
   routePath,
   type RouteName
-} from '../../core/ts/src/recording/routes';
+} from '../../core/ts/src/shared/routes';
 
 /** The core `Transport` over the local service's HTTP API, with the bearer token. */
 export class ServiceTransport implements Transport {

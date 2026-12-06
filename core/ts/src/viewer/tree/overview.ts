@@ -5,11 +5,11 @@
  * away from the box asks to centre there (the caller animates it); a drag
  * moves the window at once. Vertical only in this version, newest at the top.
  */
-import { alongOf, posOf } from './treeview';
-import type { Viewport } from './treeview';
-import type { TreeLayout } from './treelayout';
+import { alongOf, posOf } from './viewport';
+import type { Viewport } from './viewport';
+import { svg as node } from '../dom';
+import type { TreeLayout } from './layout';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 const LANE_W = 8;
 const ORIGIN = 2;
 
@@ -29,14 +29,8 @@ export interface Overview {
   onPick(fn: (pos: number, animate: boolean) => void): void;
 }
 
-const rect = (attrs: Record<string, string | number>, cls: string) => {
-  const e = document.createElementNS(SVG_NS, 'rect');
-  for (const [k, v] of Object.entries(attrs)) {
-    e.setAttribute(k, String(v));
-  }
-  e.setAttribute('class', cls);
-  return e;
-};
+const rect = (attrs: Record<string, string | number>, cls: string) =>
+  node('rect', attrs, cls);
 
 /** The count of markers per lane in each of `bins` bins along the strip, and the largest count. */
 export function densityOf(
@@ -61,7 +55,7 @@ export function densityOf(
 }
 
 export function createOverview(host: HTMLElement): Overview {
-  const svg = document.createElementNS(SVG_NS, 'svg');
+  const svg = node('svg', {});
   svg.setAttribute('class', 'bv-ov-svg');
   svg.setAttribute('width', '100%');
   const box = document.createElement('div');
