@@ -8,7 +8,7 @@ import * as path from 'path';
 import { TEST_IDS } from '../../../core/ts/src/viewer/testids';
 import type { Snap } from './ghost-check';
 import {
-  active, API, apiRequest, barState, cmd, continueHere, latest, openHistory, openNb, outline, panelFrame, ranOutputs, sel,
+  active, API, apiRequest, barState, closeNb, cmd, continueHere, latest, openHistory, openInPage, openNb, outline, panelFrame, ranOutputs, sel,
   selectBranch, setSource, showNb, showPanel, snap, stepTo, verifyAll, ROOT
 } from './helpers';
 import type { Any } from './helpers';
@@ -179,9 +179,10 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
     if (r.url().includes(`${API}/notebooks/register`) && r.ok()) regs.push(await r.json().catch(() => undefined));
   });
   const visibleBar = () => page.locator(sel(TEST_IDS.statusBar) + ':visible').first().getAttribute('data-blaym-state', { timeout: 15000 }).catch(() => 'hidden');
-  const reopenAt = async (rel: string) => {
+  const reopenAt = async (rel: string, inPage = false) => {
     const n = regs.length;
-    await openNb(page, baseURL!, rel);
+    if (inPage) await openInPage(page, rel);
+    else await openNb(page, baseURL!, rel);
     await expect.poll(() => regs.length, { timeout: 20000 }).toBeGreaterThan(n);
     await page.waitForTimeout(2500);
     await showNb(page, rel);
@@ -235,17 +236,17 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
   const historyBefore = JSON.stringify((await latest(request, wid)).notebook.cells.map((c: Any) => c.code));
   const fileCellCount = JSON.parse(fs.readFileSync(path.join(ROOT, WK), 'utf8')).cells.length;
   expect((await latest(request, wid)).notebook.cells.length, 'history holds the saved file cells').toBe(fileCellCount);
-  await page.goto('about:blank');
+  await closeNb(page, WK); // 3: the original's tab is closed inside JupyterLab
   await page.waitForTimeout(3000);
 
   // (a) a copy made outside Jupyter while the original exists: its own history; Bind offers the original
   step = 'work: copy outside';
   fs.copyFileSync(path.join(ROOT, WK), path.join(ROOT, WCOPY));
-  const rc = await reopenAt(WCOPY);
+  const rc = await reopenAt(WCOPY, true); // no page.goto: the closed original is not restored by a layout reload
   expect(rc.explorationId, 'the copy never takes the original history').not.toBe(wid);
   expect(JSON.stringify((await latest(request, wid)).notebook.cells.map((c: Any) => c.code)), 'the original history is unchanged by the copy').toBe(historyBefore);
   await cmd(page, 'blaym-jupyter:show-history');
-  const hfc = panelFrame(page);
+  const hfc = page.locator(sel(TEST_IDS.historyFrame) + ':visible').contentFrame(); // the wk history tab is still open, in the background
   await expect(hfc.getByTestId(TEST_IDS.bindButton), 'Bind offered on the copy').toBeVisible({ timeout: 30000 });
   await hfc.getByTestId(TEST_IDS.bindButton).click();
   const crows = hfc.getByTestId(TEST_IDS.bindRow);
@@ -253,19 +254,21 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
   const ctexts: string[] = [];
   for (let i = 0; i < (await crows.count()); i++) ctexts.push((await crows.nth(i).innerText()).replace(/\n/g, ' | '));
   expect(ctexts.some(t => t.includes(WK)), `the Bind list offers ${WK}: ${JSON.stringify(ctexts)}`).toBe(true);
-  await page.goto('about:blank');
+  // 3: the copy's tab is closed inside JupyterLab (no page.goto)
+  await closeNb(page, WCOPY);
   await page.waitForTimeout(3000);
   fs.rmSync(path.join(ROOT, WCOPY));
 
   // (b) the original moved outside Jupyter (old file gone): the same history, recording on, "moved" shown
   step = 'work: move outside';
   fs.renameSync(path.join(ROOT, WK), path.join(ROOT, WMOVED));
-  const rm = await reopenAt(WMOVED);
+  const rm = await reopenAt(WMOVED, true); // 3: opened with docmanager:open, no page.goto
   expect(rm.explorationId, 'a moved notebook keeps its history').toBe(wid);
   expect(rm.recording, 'recording is on after the move').toBe(true);
   expect(seen.flatMap(r => (r?.notices ?? []).map((n: Any) => n.code)), 'the moved notice').toContain('moved');
   await expect(page.getByText(/looks like it was moved/).first(), 'the "moved" message is shown').toBeVisible({ timeout: 15000 });
   await expect.poll(() => visibleBar(), { timeout: 20000 }).toBe('recording');
+  expect(await page.locator('.blaym-record-here').filter({ visible: true }).count(), 'no "record here" shown after the move').toBe(0);
   const accepted2 = page.waitForResponse(
     async (r: Any) => r.url().includes(`${API}/ingest`) && (await r.text().catch(() => '')).includes('"accepted"'),
     { timeout: 20000 }

@@ -74,6 +74,59 @@ export async function openNb(
   );
 }
 
+const nbReady = (p: Any, rel: string) =>
+  p.waitForFunction(
+    (r: string) =>
+      (window as Any).jupyterapp?.shell?.currentWidget?.context?.path === r &&
+      !!(window as Any).jupyterapp.shell.currentWidget.model?.cells?.length,
+    rel,
+    { timeout: 40000 }
+  );
+
+/** Opens the notebook the way the file browser does (`docmanager:open`), in the page already running. */
+export async function openInPage(page: Any, rel: string): Promise<void> {
+  await page.evaluate(
+    (r: string) =>
+      (window as Any).jupyterapp.commands.execute('docmanager:open', {
+        path: r
+      }),
+    rel
+  );
+  await nbReady(page, rel);
+}
+
+const hasNbWidget = (p: Any, rel: string): Promise<boolean> =>
+  p.evaluate((r: string) => {
+    for (const w of (window as Any).jupyterapp.shell.widgets('main')) {
+      if (w.context?.path === r) {
+        return true;
+      }
+    }
+    return false;
+  }, rel);
+
+/** Closes the notebook's tab as the tab's close does; a "save?" dialog is accepted only if one appears. */
+export async function closeNb(page: Any, rel: string): Promise<void> {
+  await page.evaluate((r: string) => {
+    for (const w of [...(window as Any).jupyterapp.shell.widgets('main')]) {
+      if (w.context?.path === r) {
+        void w.close();
+      }
+    }
+  }, rel);
+  const until = Date.now() + 30000;
+  while (await hasNbWidget(page, rel)) {
+    const ok = page.locator('.jp-Dialog button.jp-mod-accept');
+    if (await ok.count()) {
+      await ok.first().click({ timeout: 3000 }).catch(() => undefined);
+    }
+    if (Date.now() > until) {
+      throw new Error(`closeNb: ${rel} is still open after 30 s`);
+    }
+    await page.waitForTimeout(300);
+  }
+}
+
 export const cmd = (p: Any, c: string) =>
   p.evaluate((x: string) => (window as Any).jupyterapp.commands.execute(x), c);
 /** Runs a command without waiting for it (a dialog may be waiting for an answer). */

@@ -53,6 +53,9 @@ export function buildLegend(
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = text;
+    btn.title = show
+      ? 'Show every kind of marker in the tree'
+      : 'Hide every kind of marker in the tree';
     btn.addEventListener('click', () => setAll(show));
     kindsHead.append(btn);
   }

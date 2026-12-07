@@ -16,11 +16,13 @@ import {
   API,
   apiRequest,
   barState,
+  closeNb,
   cmd,
   fileNow,
   fire,
   latest,
   outline,
+  openInPage,
   openNb,
   PNG,
   ranOutputs,
@@ -52,7 +54,7 @@ test.use({
 test('recording session', async ({ page: galata, baseURL, playwright }) => {
   test.setTimeout(240000);
   const request = await apiRequest(playwright, baseURL!);
-  const page: Any = (galata as Any).page;
+  let page: Any = (galata as Any).page;
   page.on('dialog', d => void d.accept());
   const diffs: string[] = [];
   const snaps: Snap[] = [];
@@ -143,10 +145,28 @@ test('recording session', async ({ page: galata, baseURL, playwright }) => {
   await cmd(page, 'notebook:clear-cell-output');
   await take('outputs cleared');
 
-  // 11: Run All
+  // 11: Run All; it stops at an error: an error cell with a cell after it gets no run for that cell
+  await active(page, 2);
+  await cmd(page, 'notebook:change-cell-to-code');
+  await cmd(page, 'notebook:insert-cell-below');
+  await setSource(page, 3, 'print("after_error")');
+  const runsOfCell = async (i: number): Promise<number> => {
+    const st = await latest(request, eid);
+    const id = st.notebook.cells[i].cellId;
+    return st.runs.filter((r: Any) => r.cellId === id).length;
+  };
   await cmd(page, 'notebook:run-all-cells');
   await ranOutputs(page, 1);
+  await expect
+    .poll(() => outText(2), { timeout: 40000 })
+    .toContain('ZeroDivision');
+  await page.waitForTimeout(3000);
+  expect(await runsOfCell(3), 'Run All stops at the error: no run for the cell after it').toBe(0);
   await take('run all');
+
+  // the inserted cell must be on the file before the rename reads it back
+  await cmd(page, 'docmanager:save');
+  await page.waitForTimeout(1500);
 
   // 12: rename; the file must be readable through the contents API at once
   await page.evaluate(
@@ -245,6 +265,36 @@ test('recording session', async ({ page: galata, baseURL, playwright }) => {
   }
 
   diffs.push(...(await verifyAll(request, eid, snaps)));
+
+  // 1 (reopen): close the notebook's tab inside JupyterLab and open it again from the file browser's command
+  const regsBefore = registers.length;
+  await closeNb(page, NB2);
+  await openInPage(page, NB2);
+  await expect.poll(() => barState(page), { timeout: 20000 }).toBe('recording');
+  await expect.poll(() => registers.length, { timeout: 20000 }).toBeGreaterThan(regsBefore);
+  expect(registers[registers.length - 1].explorationId, 'reopened in the same tab: the same history').toBe(eid);
+  await setSource(page, 0, 'print("after reopen")');
+  await take('after reopen');
+  diffs.push(...(await verifyAll(request, eid, snaps.slice(-1))));
+
+  // 2 (two tabs): the same notebook in a second page is not recording and records nothing; closing the first tab hands it over
+  const second: Any = await page.context().newPage();
+  second.on('dialog', d => void d.accept());
+  await openNb(second, baseURL!, NB2);
+  await second.waitForTimeout(3000);
+  const pillSecond = await barState(second);
+  console.log(`TWO TABS second pill: ${pillSecond}`);
+  expect(pillSecond, 'second tab is not recording').not.toBe('recording');
+  const eventsBefore = (await events()).length;
+  await setSource(second, 0, 'print("from second tab")');
+  await second.waitForTimeout(3000);
+  expect((await events()).length, 'an edit in the second tab adds no event').toBe(eventsBefore);
+  await closeNb(page, NB2);
+  await expect.poll(() => barState(second), { timeout: 20000, message: 'second tab takes over within 20 s' }).toBe('recording');
+  page = second;
+  await setSource(page, 0, 'print("second tab owns")');
+  await take('second tab recording');
+  diffs.push(...(await verifyAll(request, eid, snaps.slice(-1))));
 
   // 16: a run with the browser closed keeps its output (a silent run; page closed, then reopened)
   const finishedBefore = (await events()).filter(e => e.type === 'run_finished').length;

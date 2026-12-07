@@ -109,17 +109,33 @@ if (app) {
         slot.replaceChildren();
         resolve(accept);
       };
-      const button = (text: string, testId: string, accept: boolean) => {
+      const button = (
+        text: string,
+        testId: string,
+        accept: boolean,
+        title: string
+      ) => {
         const b = el('button', 'bv-button', text);
         b.type = 'button';
+        b.title = title;
         b.setAttribute('data-testid', testId);
         b.addEventListener('click', () => answer(accept));
         return b;
       };
       const buttons = el('div', 'bv-bind-buttons');
       buttons.append(
-        button('Cancel', TEST_IDS.unsavedCancel, false),
-        button('Save and switch', TEST_IDS.unsavedSave, true)
+        button(
+          'Cancel',
+          TEST_IDS.unsavedCancel,
+          false,
+          'Stay on this branch and keep your unsaved changes'
+        ),
+        button(
+          'Save and switch',
+          TEST_IDS.unsavedSave,
+          true,
+          'Save the notebook, then switch'
+        )
       );
       box.append(
         el('div', 'bv-bind-title', 'Unsaved changes'),

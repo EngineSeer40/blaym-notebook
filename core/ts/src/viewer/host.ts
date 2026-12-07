@@ -32,16 +32,21 @@ export interface HostPort {
 }
 
 /**
- * The port over `window.parent`. Messages from any other source are dropped;
+ * The port over the page's peer: `window.parent` when embedded, else
+ * `window.opener` (a window opened by the host). With neither, it posts nothing
+ * and hears nothing. Messages from any other source are dropped;
  * when `origin` is given (the direct mode: the page's own origin) messages
  * from any other origin are dropped as well and posts are addressed to it.
  */
 export function windowPort(origin?: string): HostPort {
+  const peer = (): Window | null =>
+    window.parent !== window ? window.parent : window.opener;
   return {
-    post: message => window.parent.postMessage(message, origin ?? '*'),
+    post: message => peer()?.postMessage(message, origin ?? '*'),
     listen: fn => {
       const on = (ev: MessageEvent) => {
-        if (ev.source !== window.parent) {
+        const p = peer();
+        if (!p || ev.source !== p) {
           return;
         }
         if (origin !== undefined && ev.origin !== origin) {

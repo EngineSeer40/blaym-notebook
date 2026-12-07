@@ -284,6 +284,7 @@ function createRowDetails(deps: RowDeps) {
       more.type = 'button';
       more.className = 'bv-rd-more';
       more.textContent = `+${cut} more \u00b7 show in notebook`;
+      more.title = 'Show every change of this version in the notebook';
       more.addEventListener('click', deps.showInNotebook);
       box.append(more);
     }

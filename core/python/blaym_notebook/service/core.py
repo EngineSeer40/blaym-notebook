@@ -351,14 +351,21 @@ class Service:
 
     @staticmethod
     def _named(exp: _Exp, outline):
-        """The outline with renamed branches shown under their latest name."""
+        """The outline with renamed branches shown under their latest name, and the
+        active branch (where recording goes now) when the history has one."""
         with exp.rlock:
             names = dict(exp.names)
-        if outline is None or not names:
+            active = exp.active
+        if outline is None:
             return outline
-        return outline.model_copy(update={"branches": [
-            b.model_copy(update={"name": names[b.branchId]}) if b.branchId in names else b
-            for b in outline.branches]})
+        update: dict = {}
+        if names:
+            update["branches"] = [
+                b.model_copy(update={"name": names[b.branchId]}) if b.branchId in names else b
+                for b in outline.branches]
+        if active is not None:
+            update["activeBranchId"] = active
+        return outline.model_copy(update=update) if update else outline
 
     # -- search -------------------------------------------------------------------
 

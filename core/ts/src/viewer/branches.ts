@@ -218,7 +218,9 @@ export function createBranchControl(
     const all = rows();
     const viewed = all.find(r => r.branchId === session.view().branchId);
     button.textContent = `${viewed ? viewed.label : 'branch'}${viewed?.recording ? ' ●' : ''} ▾`;
-    button.title = viewed?.recording ? 'The branch being recorded' : '';
+    button.title = viewed?.recording
+      ? 'The branch being recorded. Choose another branch'
+      : 'Choose a branch to look at';
     // The toolbar section's caption names the viewed branch (the section wraps `slot`).
     const caption = slot
       .closest('.bv-section')
@@ -291,6 +293,7 @@ export function createBranchControl(
         );
         const edit = el('button', 'bv-branch-rename', 'rename');
         edit.type = 'button';
+        edit.title = 'Rename this branch';
         edit.addEventListener('click', ev => {
           ev.stopPropagation();
           renaming = { branchId: r.branchId };

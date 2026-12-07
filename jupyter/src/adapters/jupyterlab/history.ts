@@ -100,6 +100,19 @@ export class HistoryViews {
     this.pages.get(panel)?.forEach(win => this.tell(win, panel));
   }
 
+  /** Sends JupyterLab's theme (the `--jp-*` values and light or dark) to a viewer page. */
+  private postTheme(win: Window): void {
+    const style = getComputedStyle(document.body);
+    const values: Record<string, string> = {};
+    for (const name of JP_VARIABLES) {
+      values[name] = style.getPropertyValue(name).trim();
+    }
+    win.postMessage(
+      { type: 'blaym:theme', kind: themeKind(this.deps.themeManager), values },
+      window.location.origin
+    );
+  }
+
   private tell(win: Window, panel: HistoryPanel): void {
     const d = this.recorder.get(panel);
     const instanceId = this.deps.instanceId(panel);
@@ -137,6 +150,15 @@ export class HistoryViews {
       const win = window.open(url, '_blank');
       if (win) {
         this.listen(() => win, panel, true);
+        // Follow theme changes for as long as the window is open.
+        const follow = (): void => {
+          if (win.closed) {
+            this.deps.themeManager?.themeChanged.disconnect(follow);
+            return;
+          }
+          this.postTheme(win);
+        };
+        this.deps.themeManager?.themeChanged.connect(follow);
       } else {
         Notification.warning(
           'The browser blocked the history window. Allow pop-ups for this page and try again.',
@@ -161,19 +183,9 @@ export class HistoryViews {
     widget.title.label = `History: ${panel.title.label}`;
     widget.title.closable = true;
     const postTheme = (): void => {
-      const win = iframe.contentWindow;
-      if (!win) {
-        return;
+      if (iframe.contentWindow) {
+        this.postTheme(iframe.contentWindow);
       }
-      const style = getComputedStyle(document.body);
-      const values: Record<string, string> = {};
-      for (const name of JP_VARIABLES) {
-        values[name] = style.getPropertyValue(name).trim();
-      }
-      win.postMessage(
-        { type: 'blaym:theme', kind: themeKind(themeManager), values },
-        window.location.origin
-      );
     };
     iframe.addEventListener('load', postTheme);
     themeManager?.themeChanged.connect(postTheme);
@@ -241,6 +253,10 @@ export class HistoryViews {
           pages.forEach(p => p.closed && pages.delete(p));
           pages.add(win);
           this.pages.set(panel, pages);
+          if (separate) {
+            // The page's first message: it can hear the theme from here on.
+            this.postTheme(win);
+          }
           this.tell(win, panel);
         }
         return;

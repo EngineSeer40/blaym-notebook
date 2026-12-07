@@ -1,8 +1,9 @@
 /**
- * "Bind history": a popup that lists the histories that could be this
+ * "Bind records": a popup that lists the histories that could be this
  * notebook's and lets the user bind to one or start fresh, each choice
- * confirmed. Shown by the header button only while other histories share this
- * notebook's cells. Reads through the client; the page reloads on success.
+ * confirmed. Shown by the "Bind records" button in the toolbar's History
+ * section, only while other histories share this notebook's cells. Reads
+ * through the client; the page reloads on success.
  */
 import type { HistoryCandidate } from 'blaym-notebook-types';
 import type { Client } from './client';
@@ -66,9 +67,15 @@ export function openBind(
   slot.replaceChildren(popup);
   const close = () => slot.replaceChildren();
   const problem = el('div', 'bv-bind-problem');
-  const button = (text: string, testId: string, on: () => void) => {
+  const button = (
+    text: string,
+    testId: string,
+    on: () => void,
+    title: string
+  ) => {
     const b = el('button', 'bv-button', text);
     b.type = 'button';
+    b.title = title;
     b.setAttribute('data-testid', testId);
     b.addEventListener('click', on);
     return b;
@@ -84,7 +91,12 @@ export function openBind(
   };
 
   const confirm = (action: BindAction, label: string, row?: ChooserRow) => {
-    const no = button('No', TEST_IDS.bindNo, () => void list());
+    const no = button(
+      'No',
+      TEST_IDS.bindNo,
+      () => void list(),
+      'Go back to the list'
+    );
     const yes = button('Yes', TEST_IDS.bindYes, () => {
       void (async () => {
         try {
@@ -109,9 +121,9 @@ export function openBind(
           problem.textContent = 'Blaym could not reach the service. Try again.';
         }
       })();
-    });
+    }, 'Confirm and continue');
     box.replaceChildren(
-      el('div', 'bv-bind-title', 'Bind history'),
+      el('div', 'bv-bind-title', 'Bind records'),
       el('div', undefined, confirmText(action, label)),
       problem,
       el('div', 'bv-bind-buttons')
@@ -121,7 +133,7 @@ export function openBind(
 
   const list = async () => {
     problem.textContent = '';
-    box.replaceChildren(el('div', 'bv-bind-title', 'Bind history'), problem);
+    box.replaceChildren(el('div', 'bv-bind-title', 'Bind records'), problem);
     let rows: ChooserRow[] = [];
     try {
       rows = chooserRows(
@@ -134,8 +146,14 @@ export function openBind(
     listEl.setAttribute('role', 'listbox');
     listEl.setAttribute('data-testid', TEST_IDS.bindList);
     let selected: ChooserRow | undefined;
-    const bind = button('Bind', TEST_IDS.bindBind, () =>
-      selected ? confirm(selected.action, selected.label, selected) : undefined
+    const bind = button(
+      'Bind',
+      TEST_IDS.bindBind,
+      () =>
+        selected
+          ? confirm(selected.action, selected.label, selected)
+          : undefined,
+      'Use the chosen history for this notebook'
     );
     bind.disabled = true;
     for (const row of rows) {
@@ -159,11 +177,17 @@ export function openBind(
     }
     const cancelBtn = el('button', 'bv-button', 'Cancel');
     cancelBtn.type = 'button';
+    cancelBtn.title = 'Close without changing anything';
     cancelBtn.addEventListener('click', close);
     const buttons = el('div', 'bv-bind-buttons');
     buttons.append(
       cancelBtn,
-      button('Start fresh', TEST_IDS.bindStartFresh, () => confirm('fresh', ''))
+      button(
+        'Start fresh',
+        TEST_IDS.bindStartFresh,
+        () => confirm('fresh', ''),
+        'Start a new, empty history for this notebook'
+      )
     );
     if (rows.length > 0) {
       buttons.append(bind);

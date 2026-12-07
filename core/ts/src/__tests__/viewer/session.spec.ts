@@ -280,4 +280,43 @@ describe('viewer session', () => {
     expect(onB1.every(v => v.tick === 5)).toBe(true);
     expect(session.view().tick).toBe(5);
   });
+
+  test('with no branch given, the session starts on the outline\'s active branch, not the root', async () => {
+    const o = outlineTo(5);
+    const outline = {
+      ...o,
+      highestTick: 7,
+      activeBranchId: 'b2',
+      branches: [
+        ...o.branches,
+        {
+          branchId: 'b2',
+          name: 'recovery',
+          parentBranchId: 'b1',
+          parentTick: 3,
+          ownTicks: [6, 7],
+          runSpans: []
+        }
+      ]
+    } as HistoryOutline;
+    const client = {
+      outline: async () => outline,
+      eventsSince: async () => ({ events: [], outline }),
+      state: async (req: { branchId: string; tick: number }) =>
+        ({
+          status: 'ok',
+          state: { position: { branchId: req.branchId, tick: req.tick } }
+        }) as unknown as RebuildResult,
+      stream: () => () => undefined
+    } as unknown as Client;
+    const session = createSession({
+      client,
+      explorationId: 'e1',
+      activeBranchId: ''
+    });
+    session.start();
+    await flush();
+    expect(session.activeBranchId()).toBe('b2');
+    await expect(session.branch()).resolves.toBe('b2');
+  });
 });

@@ -1,6 +1,7 @@
 /**
  * The page layout: a header (notebook name and connection note), a toolbar of
- * three bordered sections (Branch, Search, View) and two regions, the side
+ * bordered sections (Branch, Search, View, and History when other histories
+ * share the notebook's cells) and two regions, the side
  * panel and the ghost book (with the conversation region under it). The card
  * fills the panel's height and the regions scroll inside it. Wide puts the two
  * side by side, narrow stacks them (see `viewer.css`).
@@ -30,7 +31,7 @@ export interface Shell {
   setRecorder(line: { text: string; tooltip: string } | null): void;
   /** The version label before the logo (`null` hides it). */
   setAbout(label: AboutLabel | null): void;
-  /** The "Bind history" button: shown while other histories share this notebook's cells. */
+  /** The History section with "Bind records": shown while other histories share this notebook's cells. */
   setBind(shown: boolean): void;
   onBind(fn: () => void): void;
   /** The popup lives here, over the card. */
@@ -148,10 +149,9 @@ export function createShell(root: HTMLElement): Shell {
   recorder.append(recorderText);
   const bindButton = document.createElement('button');
   bindButton.type = 'button';
-  bindButton.className = 'bv-record-here';
-  bindButton.textContent = 'Bind history';
+  bindButton.className = 'bv-segment';
+  bindButton.textContent = 'Bind records';
   bindButton.title = 'Other histories share this notebook\'s cells';
-  bindButton.hidden = true;
   bindButton.setAttribute('data-testid', TEST_IDS.bindButton);
   let bindClicked: () => void = () => undefined;
   bindButton.addEventListener('click', () => bindClicked());
@@ -175,7 +175,7 @@ export function createShell(root: HTMLElement): Shell {
   });
   const about = div('bv-about');
   about.hidden = true;
-  header.append(name, bindButton, status, recorder, about, logoMark());
+  header.append(name, status, recorder, about, logoMark());
   const toolbar = div('bv-toolbar');
   const branches = div('bv-toolbar-branches');
   const grouping = div('bv-segmented');
@@ -187,6 +187,7 @@ export function createShell(root: HTMLElement): Shell {
   sessionButton.type = 'button';
   sessionButton.className = 'bv-segment';
   sessionButton.textContent = 'by session';
+  sessionButton.title = 'Group the list by working session';
   sessionButton.addEventListener('click', () =>
     groupingChanged(groupingMode === 'sessions' ? 'grouped' : 'sessions')
   );
@@ -208,10 +209,16 @@ export function createShell(root: HTMLElement): Shell {
     (box.lastElementChild as HTMLElement).append(...parts);
     return box;
   };
+  const bindWrap = div('bv-segmented');
+  bindWrap.setAttribute('role', 'group');
+  bindWrap.append(bindButton);
+  const historySection = section('History', bindWrap);
+  historySection.hidden = true;
   toolbar.append(
     section('Branch', branches),
     section('Search', find),
-    section('View', grouping, diffToggle)
+    section('View', grouping, diffToggle),
+    historySection
   );
   const switchBar = div('bv-switch-bar');
   switchBar.append(switchLine);
@@ -233,6 +240,10 @@ export function createShell(root: HTMLElement): Shell {
       view === 'tree' ? TEST_IDS.tabTree : TEST_IDS.tabChanges
     );
     b.textContent = text;
+    b.title =
+      view === 'tree'
+        ? 'Show the history as a tree of branches'
+        : 'Show the list of changes';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => viewChanged(view));
     tabButtons.set(view, b);
@@ -295,7 +306,7 @@ export function createShell(root: HTMLElement): Shell {
       about.title = label?.tooltip ?? '';
     },
     setBind(shown) {
-      bindButton.hidden = !shown;
+      historySection.hidden = !shown;
     },
     onBind(fn) {
       bindClicked = fn;
@@ -313,7 +324,7 @@ export function createShell(root: HTMLElement): Shell {
       const act = (text: string, onClick: () => void, title: string) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'bv-record-here bv-switch-btn';
+        b.className = 'bv-action bv-switch-btn';
         b.textContent = text;
         b.title = title;
         b.addEventListener('click', onClick);

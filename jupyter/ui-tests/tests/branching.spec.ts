@@ -27,6 +27,7 @@ import {
   fileText,
   fire,
   get,
+  ghostNow,
   openHistory,
   openNb,
   outline,
@@ -50,6 +51,7 @@ import {
 import type { Any } from './helpers';
 
 const NB = 'br.ipynb';
+const TITLE = 'Residuals zqplot';
 
 test.use({
   // Galata answers every POST to /api/kernels and /api/sessions itself with 201 to track them, restarts
@@ -85,7 +87,9 @@ test('branching session', async ({
     'print("one")',
     `from IPython.display import Image, display\ndisplay(Image(data=__import__("base64").b64decode("${PNG}")))`,
     'x = 1\nprint(x)',
-    'z = 3'
+    'z = 3',
+    // 5: a chart with a unique title
+    `from IPython.display import display\ndisplay({'application/vnd.plotly.v1+json': {'data': [{'type': 'scatter', 'mode': 'lines', 'x': [1, 2], 'y': [1, 4]}], 'layout': {'title': {'text': '${TITLE}'}}}, 'text/plain': 'figure'}, raw=True)`
   ]);
   await openNb(page, baseURL!, NB);
   const registers: Any[] = [];
@@ -238,6 +242,18 @@ test('branching session', async ({
   await cmd(page, 'notebook:move-cell-up');
   await take('cell moved');
   const [sPrint, sImage, sEdit, sMoved] = snaps;
+  // 5: run the chart cell once, then replace it, so the title is only in the past
+  await run(4);
+  await ranOutputs(page, 4);
+  // no snap of the chart output: the page's Plotly renderer adds an image/png to the live output that the
+  // stored one never has (mime lists differ: see the report), so wait for the store instead
+  await expect
+    .poll(async () => JSON.stringify((await stateOn(request, eid, rootId)).notebook.cells[4].outputs), { timeout: 20000 })
+    .toContain(TITLE);
+  await setSource(page, 4, 'print("chart replaced")');
+  await expect
+    .poll(async () => (await stateOn(request, eid, rootId)).notebook.cells[4].code, { timeout: 20000 })
+    .toBe('print("chart replaced")');
   // saved, so that the later switches are not held by the unsaved-changes question
   await cmd(page, 'docmanager:save');
 
@@ -278,6 +294,22 @@ test('branching session', async ({
   ] as [string, Snap][]) {
     await stepTo(page, s.tick);
     await lightIs(`V4 ${n} the move`, lightOfFp(s.cells));
+  }
+
+  // 6: back to now is current at once: no stale frame after a look-back
+  console.log('STEP V6');
+  {
+    const tip: Snap[] = [];
+    await showNb(page, NB);
+    await snap(page, request, eid, tip, 'tip');
+    await showPanel(page);
+    const hfNow = panelFrame(page);
+    await hfNow.getByTestId(TEST_IDS.backToNow).click();
+    await expect(hfNow.getByTestId(TEST_IDS.bookHead)).not.toHaveAttribute(
+      'data-looking-back',
+      { timeout: 10000 }
+    );
+    await ghostNow(page, diffs, 'V6 back to now, first read', tip[0].cells, 1);
   }
 
   // B1: branch from the image run
@@ -412,6 +444,30 @@ test('branching session', async ({
     diffs.push(
       '[B5] the first search hit for "zebra_try" shows no cell with it'
     );
+  }
+
+  // 5: search finds the past chart by its title; the hit shows a ghost book holding that output
+  console.log('STEP V4 chart search');
+  await hf.getByTestId(TEST_IDS.searchInput).fill('zqplot');
+  await hf.getByTestId(TEST_IDS.searchInput).press('Enter');
+  await expect(
+    hf.getByTestId(TEST_IDS.searchHit).first(),
+    'search finds the chart by its title'
+  ).toBeVisible({ timeout: 20000 });
+  await hf.getByTestId(TEST_IDS.searchHit).first().click();
+  {
+    let plots = 0;
+    for (const until = Date.now() + 8000; plots === 0 && Date.now() < until;) {
+      plots = (await readGhost(await panelFrameHandle(page))).filter(c =>
+        c.outputs.some(o => o.fp.startsWith('plotly:'))
+      ).length;
+      if (plots === 0) {
+        await page.waitForTimeout(300);
+      }
+    }
+    if (plots === 0) {
+      diffs.push('[V4] the chart search hit shows no ghost cell with the chart output');
+    }
   }
 
   // B6: rename try from the menu
@@ -567,6 +623,20 @@ test('branching session', async ({
     await expect(popup.getByTestId(TEST_IDS.ghostCell).first()).toBeVisible({
       timeout: 30000
     });
+    // The window takes JupyterLab's theme, as the panel does: its accent is JupyterLab's brand colour.
+    const jpBrand = await page.evaluate(() =>
+      getComputedStyle(document.body).getPropertyValue('--jp-brand-color1').trim()
+    );
+    await expect
+      .poll(
+        () =>
+          popup.evaluate(() =>
+            document.documentElement.style.getPropertyValue('--bv-primary').trim()
+          ),
+        { timeout: 10000 }
+      )
+      .toBe(jpBrand)
+      .catch(() => diffs.push('[B8] the window did not take the JupyterLab accent ' + jpBrand));
     await popup.getByTestId(TEST_IDS.tabTree).click();
     const label = popup.getByTestId(TEST_IDS.bookLabel);
     await label.click();
@@ -624,6 +694,47 @@ test('branching session', async ({
     await popup.close();
   } finally {
     await putPlacement('panel');
+  }
+
+  // B9: the notebook is on "win" (B8b). Reload, open History: it opens on the notebook's own branch,
+  // with no "switch to this branch" offered for it (C40, spec 2026-12-07-active-branch-on-open).
+  console.log('STEP B9');
+  await page.reload();
+  await page.waitForFunction(
+    (r: string) =>
+      (window as Any).jupyterapp?.shell?.currentWidget?.context?.path === r &&
+      !!(window as Any).jupyterapp.shell.currentWidget.model?.cells?.length,
+    NB,
+    { timeout: 40000 }
+  );
+  await expect.poll(() => barState(page), { timeout: 40000 }).toBe('recording');
+  await openHistory(page, NB);
+  await showPanel(page);
+  {
+    const hf9 = panelFrame(page);
+    const caption = async () =>
+      (await hf9.getByTestId(TEST_IDS.branchButton).innerText()).trim();
+    await expect
+      .poll(caption, { timeout: 15000 })
+      .toBe('win ● ▾')
+      .catch(async () =>
+        diffs.push(
+          `[B9] after a reload History opens on the wrong branch: caption "${await caption()}", expected "win ● ▾" (the notebook is on win)`
+        )
+      );
+    // Viewing win itself: no switch is offered for the branch the notebook is on.
+    const winId = await branchNamed('win');
+    if (winId) {
+      await showPanel(page);
+      await selectBranch(page, request, eid, winId);
+      if (await hf9.getByTestId(TEST_IDS.branchSwitch).isVisible()) {
+        diffs.push(
+          `[B9] after a reload "switch to this branch" is offered for win, the branch the notebook is on (caption "${await caption()}")`
+        );
+      }
+    } else {
+      diffs.push('[B9] no branch "win" in the outline');
+    }
   }
   // Known and accepted: Plotly (bundled in the viewer) injects its stylesheet (`<style id="17ae9e…">`,
   // hash qQeY…) and an empty `plotly.js-style-global` element (hash 47DEQ…, the hash of ""); the CSP

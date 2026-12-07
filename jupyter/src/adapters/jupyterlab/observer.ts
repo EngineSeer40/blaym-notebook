@@ -335,6 +335,7 @@ export class NotebookObserver {
     this.deps.election.cancelTakeover?.();
     this.sharedDisconnect?.();
     this.disposers.splice(0).forEach(d => d());
+    this.deps.election.releaseLock?.();
     this.cellHandlers.forEach((h, c) => c.changed.disconnect(h));
     this.cellHandlers.clear();
     this.session.close();

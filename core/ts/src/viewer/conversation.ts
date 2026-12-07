@@ -7,7 +7,7 @@
 import type { ChatMessageState } from 'blaym-notebook-types';
 import { el } from './dom';
 
-export const CHAT_PLACEHOLDER = 'AI conversation · coming in S7';
+export const CHAT_PLACEHOLDER = 'AI conversation · coming in 0.1.0';
 
 const role = (m: ChatMessageState): string =>
   m.senderKind === 'person' ? 'user' : 'AI';

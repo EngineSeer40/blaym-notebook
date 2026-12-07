@@ -44,6 +44,7 @@ def test_sqlite_service_matches_memory_through_a_scenario_and_keeps_the_active_b
     assert mem.root == sql.root
     a = ids[id(sql)]["a"]
     sql.service.set_active_branch(TOKEN, SetActiveBranchRequest(explorationId=sql.exp, branchId=a))
+    mem.service.set_active_branch(TOKEN, SetActiveBranchRequest(explorationId=mem.exp, branchId=ids[id(mem)]["a"]))
     sql.service.close()
     again = open_service(tmp_path, FixedTokenAuthorizer(TOKEN), clock=sql.clock, recover=False)  # recovery would add its own events
     try:

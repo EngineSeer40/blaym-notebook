@@ -226,7 +226,7 @@ requires-dist = [{ name = "jupyter-client", specifier = ">=8" }]
 
 [[package]]
 name = "blaym-notebook"
-version = "0.1.0a3"
+version = "0.1.0a4"
 source = { editable = "core/python" }
 dependencies = [
     { name = "blaym-notebook-types" },
@@ -243,7 +243,7 @@ requires-dist = [
 
 [[package]]
 name = "blaym-notebook-types"
-version = "0.1.0a4"
+version = "0.1.0a5"
 source = { editable = "../blaym-notebook-types" }
 dependencies = [
     { name = "pydantic" },
