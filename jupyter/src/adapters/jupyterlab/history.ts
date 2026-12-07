@@ -4,7 +4,7 @@ import type { ICommandPalette, IThemeManager } from '@jupyterlab/apputils';
 import { PageConfig } from '@jupyterlab/coreutils';
 import type { INotebookTracker } from '@jupyterlab/notebook';
 import { Widget } from '@lumino/widgets';
-import { JP_VARIABLES } from 'blaym-notebook-core';
+import { JP_VARIABLES, TEST_IDS } from 'blaym-notebook-core';
 import type { Described } from './status';
 import type { SwitchResult } from './switch';
 
@@ -30,13 +30,15 @@ export interface HistoryDeps {
   placement: () => string;
   /** The Blaym id (the history's `explorationId`) of a notebook, once it is registered. */
   notebookId: (panel: HistoryPanel) => string | undefined;
-  /** "Record here" for a notebook another tab or editor is recording. */
-  recordHere: (panel: HistoryPanel) => Promise<void>;
+  /** This tab's recorder id when it holds the notebook. */
+  instanceId: (panel: HistoryPanel) => string | undefined;
   /** Switch the notebook at `path` to a branch (opening it first if it is closed). */
   switchBranch: (
     panel: HistoryPanel,
     path: string,
-    branchId: string
+    branchId: string,
+    /** Asks the history window about unsaved changes (window placement); without it JupyterLab asks. */
+    askUnsaved?: () => Promise<boolean>
   ) => Promise<SwitchResult>;
 }
 
@@ -90,19 +92,37 @@ export class HistoryViews {
     palette?.addItem({ command: SHOW_HISTORY, category: 'Blaym' });
   }
 
-  /** The recording state of a notebook changed: tell the viewer pages that asked. */
-  recorderChanged(panel: HistoryPanel, state: Described): void {
-    this.recorder.set(panel, state);
+  /** The recording state (or the history link) of a notebook changed: tell the viewer pages that asked. */
+  recorderChanged(panel: HistoryPanel, state?: Described): void {
+    if (state) {
+      this.recorder.set(panel, state);
+    }
     this.pages.get(panel)?.forEach(win => this.tell(win, panel));
+  }
+
+  /** Sends JupyterLab's theme (the `--jp-*` values and light or dark) to a viewer page. */
+  private postTheme(win: Window): void {
+    const style = getComputedStyle(document.body);
+    const values: Record<string, string> = {};
+    for (const name of JP_VARIABLES) {
+      values[name] = style.getPropertyValue(name).trim();
+    }
+    win.postMessage(
+      { type: 'blaym:theme', kind: themeKind(this.deps.themeManager), values },
+      window.location.origin
+    );
   }
 
   private tell(win: Window, panel: HistoryPanel): void {
     const d = this.recorder.get(panel);
+    const instanceId = this.deps.instanceId(panel);
+    const elsewhere = !!d?.key.startsWith('other-');
     win.postMessage(
       {
         type: 'blaym:recorder',
-        here: !d?.recordHere,
-        ...(d?.recordHere
+        here: !elsewhere,
+        ...(instanceId ? { instanceId } : {}),
+        ...(elsewhere && d
           ? { line: d.line ?? d.label, tooltip: d.tooltip }
           : {})
       },
@@ -129,7 +149,16 @@ export class HistoryViews {
     if (this.deps.placement() === 'window') {
       const win = window.open(url, '_blank');
       if (win) {
-        this.listen(() => win, panel);
+        this.listen(() => win, panel, true);
+        // Follow theme changes for as long as the window is open.
+        const follow = (): void => {
+          if (win.closed) {
+            this.deps.themeManager?.themeChanged.disconnect(follow);
+            return;
+          }
+          this.postTheme(win);
+        };
+        this.deps.themeManager?.themeChanged.connect(follow);
       } else {
         Notification.warning(
           'The browser blocked the history window. Allow pop-ups for this page and try again.',
@@ -145,6 +174,7 @@ export class HistoryViews {
     const { app, themeManager } = this.deps;
     const iframe = document.createElement('iframe');
     iframe.className = 'blaym-history-frame';
+    iframe.setAttribute('data-testid', TEST_IDS.historyFrame);
     iframe.style.cssText = 'width:100%;height:100%;border:0;';
     iframe.src = url;
     const content = new Widget({ node: iframe });
@@ -153,19 +183,9 @@ export class HistoryViews {
     widget.title.label = `History: ${panel.title.label}`;
     widget.title.closable = true;
     const postTheme = (): void => {
-      const win = iframe.contentWindow;
-      if (!win) {
-        return;
+      if (iframe.contentWindow) {
+        this.postTheme(iframe.contentWindow);
       }
-      const style = getComputedStyle(document.body);
-      const values: Record<string, string> = {};
-      for (const name of JP_VARIABLES) {
-        values[name] = style.getPropertyValue(name).trim();
-      }
-      win.postMessage(
-        { type: 'blaym:theme', kind: themeKind(themeManager), values },
-        window.location.origin
-      );
     };
     iframe.addEventListener('load', postTheme);
     themeManager?.themeChanged.connect(postTheme);
@@ -180,8 +200,45 @@ export class HistoryViews {
     return widget;
   }
 
+  /** Asks the history window whether to save and switch; its answer, or false if the window is closed. */
+  private ask(win: Window, branchId: string): Promise<boolean> {
+    return new Promise(resolve => {
+      const finish = (accept: boolean): void => {
+        window.removeEventListener('message', on);
+        window.clearInterval(watch);
+        resolve(accept);
+      };
+      const on = (ev: MessageEvent): void => {
+        const m = ev.data as {
+          type?: unknown;
+          branchId?: unknown;
+          accept?: unknown;
+        };
+        if (
+          ev.source === win &&
+          ev.origin === window.location.origin &&
+          m?.type === 'blaym:confirm' &&
+          m.branchId === branchId
+        ) {
+          finish(m.accept === true);
+        }
+      };
+      const watch = window.setInterval(() => win.closed && finish(false), 1000);
+      window.addEventListener('message', on);
+      win.postMessage(
+        { type: 'blaym:confirm', branchId },
+        window.location.origin
+      );
+    });
+  }
+
   /** Acts on `scrollToCell` and `blaym:switch` from `source()` only; `decorateCell` is accepted and ignored. */
-  private listen(source: () => Window | null, panel: HistoryPanel): () => void {
+  private listen(
+    source: () => Window | null,
+    panel: HistoryPanel,
+    /** A separate window: JupyterLab's own dialogs would open out of sight, so the window asks. */
+    separate = false
+  ): () => void {
     // The panel may be closed by the time the page asks to switch: keep the path.
     const path = panel.context.path;
     const on = (ev: MessageEvent): void => {
@@ -196,17 +253,22 @@ export class HistoryViews {
           pages.forEach(p => p.closed && pages.delete(p));
           pages.add(win);
           this.pages.set(panel, pages);
+          if (separate) {
+            // The page's first message: it can hear the theme from here on.
+            this.postTheme(win);
+          }
           this.tell(win, panel);
-        } else if (m.call === 'recordHere') {
-          void this.deps.recordHere(panel);
         }
         return;
       }
       if (m?.type === 'blaym:switch') {
         const branchId = (m as { branchId?: unknown }).branchId;
         if (typeof branchId === 'string') {
+          const askUnsaved = separate
+            ? () => this.ask(win, branchId)
+            : undefined;
           void this.deps
-            .switchBranch(panel, path, branchId)
+            .switchBranch(panel, path, branchId, askUnsaved)
             .catch((e): SwitchResult => ({
               status: 'failed',
               reason: String(e)

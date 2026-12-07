@@ -1,4 +1,4 @@
-"""The kernel adapter with fakes: lazy binding, the restart gap, observer errors, both protocols."""
+"""The kernel adapter with fakes: lazy kernel binding, the restart gap, observer errors, both protocols."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import queue
 
 import pytest
 
-from blaym_jupyter.adapters.jupyter.binding import KernelBindings
+from blaym_jupyter.adapters.jupyter.kernel_binding import KernelBindings
 from blaym_jupyter.adapters.jupyter.kernels import (
     V1_PROTOCOL,
     ExecuteRequest,

@@ -1,6 +1,6 @@
 {
     "name": "blaym-jupyter",
-    "version": "0.1.0-alpha.3",
+    "version": "0.1.0-alpha.4",
     "description": "History, replay and branching for Jupyter notebooks. Optional Go kernel recorder on Linux.",
     "keywords": [
         "jupyter",

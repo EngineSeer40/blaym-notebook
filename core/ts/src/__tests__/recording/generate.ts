@@ -9,7 +9,6 @@ import type {
 } from 'blaym-notebook-types';
 import {
   AuthorMarker,
-  Cancel,
   CellIdentity,
   CellView,
   Clock,
@@ -19,10 +18,10 @@ import {
   MetadataPolicy,
   NotebookView,
   Reconciler,
-  Scheduler,
   Transport,
   TypingGrouper
 } from '../../recording';
+import type { Cancel, Scheduler } from '../../shared/schedule';
 
 declare const require: (name: string) => any;
 const { readFileSync } = require('fs');

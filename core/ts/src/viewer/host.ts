@@ -4,7 +4,7 @@
  * `window.parent`, or to an injected port in tests. No token is ever sent or
  * asked for: the host signs requests in itself.
  */
-import type { Cancel, Scheduler } from '../recording/types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 /** What a failed read rejects with, in the style of the recorder's `TransportError`. */
 export class ClientError extends Error {
@@ -32,16 +32,21 @@ export interface HostPort {
 }
 
 /**
- * The port over `window.parent`. Messages from any other source are dropped;
+ * The port over the page's peer: `window.parent` when embedded, else
+ * `window.opener` (a window opened by the host). With neither, it posts nothing
+ * and hears nothing. Messages from any other source are dropped;
  * when `origin` is given (the direct mode: the page's own origin) messages
  * from any other origin are dropped as well and posts are addressed to it.
  */
 export function windowPort(origin?: string): HostPort {
+  const peer = (): Window | null =>
+    window.parent !== window ? window.parent : window.opener;
   return {
-    post: message => window.parent.postMessage(message, origin ?? '*'),
+    post: message => peer()?.postMessage(message, origin ?? '*'),
     listen: fn => {
       const on = (ev: MessageEvent) => {
-        if (ev.source !== window.parent) {
+        const p = peer();
+        if (!p || ev.source !== p) {
           return;
         }
         if (origin !== undefined && ev.origin !== origin) {
@@ -61,20 +66,24 @@ export interface RecorderMessage {
   here: boolean;
   line?: string;
   tooltip?: string;
+  /** This tab's recorder id, when this tab holds the notebook. */
+  instanceId?: string;
 }
 
 /**
  * Asks the page that embedded or opened this one (JupyterLab) whether this tab
  * records, and hears the answer and every change. Nothing is heard when no host
- * answers (a standalone page), so the line stays hidden. Returns the "record
- * here" request.
+ * answers (a standalone page), so the line stays hidden.
  */
 export function watchRecorder(
-  onChange: (line: { text: string; tooltip: string } | null) => void
-): () => void {
+  onChange: (
+    line: { text: string; tooltip: string } | null,
+    instanceId: string | undefined
+  ) => void
+): void {
   const peer = window.parent !== window ? window.parent : window.opener;
   if (!peer) {
-    return () => undefined;
+    return;
   }
   const origin = window.location.origin;
   window.addEventListener('message', ev => {
@@ -86,13 +95,12 @@ export function watchRecorder(
       onChange(
         m.here === false && typeof m.line === 'string'
           ? { text: m.line, tooltip: m.tooltip ?? '' }
-          : null
+          : null,
+        typeof m.instanceId === 'string' ? m.instanceId : undefined
       );
     }
   });
   peer.postMessage({ type: 'blaym:recorder', call: 'get' }, origin);
-  return () =>
-    peer.postMessage({ type: 'blaym:recorder', call: 'recordHere' }, origin);
 }
 
 /** The host's answer to `blaym:switch`. `cancelled` is the user's choice; `failed` carries a plain reason. */
@@ -108,7 +116,9 @@ export interface SwitchAnswer {
  */
 export function requestSwitch(
   branchId: string,
-  timeoutMs = 120000
+  timeoutMs = 120000,
+  /** The host asks (`blaym:confirm`) whether to save unsaved changes and switch: true to go on. */
+  askUnsaved?: () => Promise<boolean>
 ): Promise<SwitchAnswer> {
   const peer = window.parent !== window ? window.parent : window.opener;
   if (!peer) {
@@ -130,6 +140,20 @@ export function requestSwitch(
       if (ev.source !== peer || ev.origin !== origin) {
         return;
       }
+      if (m?.type === 'blaym:confirm' && m.branchId === branchId) {
+        // the notebook has unsaved changes: ask here, where the user clicked; no timeout while asking
+        window.clearTimeout(timer);
+        void (askUnsaved ? askUnsaved() : Promise.resolve(false)).then(
+          accept => {
+            timer = window.setTimeout(expire, timeoutMs);
+            peer.postMessage(
+              { type: 'blaym:confirm', branchId, accept },
+              origin
+            );
+          }
+        );
+        return;
+      }
       if (m?.type === 'blaym:switch' && m.branchId === branchId) {
         done({
           status:
@@ -138,10 +162,9 @@ export function requestSwitch(
         });
       }
     };
-    const timer = window.setTimeout(
-      () => done({ status: 'failed', reason: 'The notebook did not answer' }),
-      timeoutMs
-    );
+    const expire = () =>
+      done({ status: 'failed', reason: 'The notebook did not answer' });
+    let timer = window.setTimeout(expire, timeoutMs);
     window.addEventListener('message', on);
     peer.postMessage({ type: 'blaym:switch', branchId }, origin);
   });

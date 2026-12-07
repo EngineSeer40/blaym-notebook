@@ -13,6 +13,8 @@ import type { Session } from './session';
 import { versions as versionItems } from './modes';
 import type { VersionItem, VersionMode } from './modes';
 import type { CellNamer } from './cellname';
+import { TEST_IDS } from './testids';
+import { el } from './dom';
 
 export const ROW_HEIGHT = 30;
 const OVERSCAN = 4;
@@ -76,21 +78,6 @@ const AUTHOR_TEXT: Record<string, string> = {
   blaym: 'Blaym',
   unknown: 'unknown'
 };
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string
-): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  if (className) {
-    e.className = className;
-  }
-  if (text !== undefined) {
-    e.textContent = text;
-  }
-  return e;
-}
 
 export function formatTime(ms: number): string {
   return new Date(ms).toISOString().slice(5, 19).replace('T', ' ');
@@ -239,6 +226,7 @@ export function createVersions(
   function row(item: VersionItem, i: number, open: number): HTMLElement {
     const selected = i === open;
     const r = el('div', 'bv-version');
+    r.setAttribute('data-testid', TEST_IDS.versionRow);
     r.setAttribute('role', 'option');
     r.setAttribute('aria-selected', String(selected));
     if (selected) {

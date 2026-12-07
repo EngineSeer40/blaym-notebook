@@ -1,4 +1,4 @@
-import { ROUTES } from '../../recording/routes';
+import { ROUTES } from '../../shared/routes';
 
 declare const require: (name: string) => any;
 declare const __dirname: string;

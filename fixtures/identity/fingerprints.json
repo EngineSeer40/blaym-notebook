@@ -1,0 +1,198 @@
+[
+  {
+    "name": "plain",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "x = 1",
+          "id": "a"
+        },
+        {
+          "cell_type": "code",
+          "source": "y = 2",
+          "id": "b"
+        }
+      ]
+    },
+    "stable": true,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "43fa778a024650629ec60e9c1b376144549ed7194f9f184dc74bfa27ce1fd58e",
+      "cellIds": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "name": "unicode",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "print(\"héllo ☃ 😀\")",
+          "id": "a"
+        }
+      ]
+    },
+    "stable": true,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "027380be4c48a9030984cbda5cf937bbc6624e4b6bfb3d19d7bce2b4536fe383",
+      "cellIds": [
+        "a"
+      ]
+    }
+  },
+  {
+    "name": "empty source",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "",
+          "id": "a"
+        },
+        {
+          "cell_type": "code",
+          "source": "z",
+          "id": "b"
+        }
+      ]
+    },
+    "stable": true,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "8f3a4717bc7345d87e2ccc8c24c6dda332ce7524cafd37d87d84c2e0f6487ffa",
+      "cellIds": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "name": "list-form source",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": [
+            "x = 1\n",
+            "y = 2"
+          ],
+          "id": "a"
+        },
+        {
+          "cell_type": "code",
+          "source": "",
+          "id": "b"
+        }
+      ]
+    },
+    "stable": true,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "1c0e4d331f70935473ac434e735c8b93dba226d0e049bc5a5521c8856e1e0aaa",
+      "cellIds": [
+        "a",
+        "b"
+      ]
+    }
+  },
+  {
+    "name": "control character",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "a\u0001b\tc\"q\"\\",
+          "id": "a"
+        }
+      ]
+    },
+    "stable": true,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "884edc7cd0200efa5229a161a4984e56b1a076a128fc8c44db1ea4ba753e2f96",
+      "cellIds": [
+        "a"
+      ]
+    }
+  },
+  {
+    "name": "missing ids",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "x",
+          "id": "a"
+        },
+        {
+          "cell_type": "code",
+          "source": "y"
+        }
+      ]
+    },
+    "stable": false,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "01f650e85c95620160b40ed22626dca932e9f700ffe599be060da184dd4d7822"
+    }
+  },
+  {
+    "name": "duplicate ids",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 5,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "x",
+          "id": "a"
+        },
+        {
+          "cell_type": "code",
+          "source": "y",
+          "id": "a"
+        }
+      ]
+    },
+    "stable": false,
+    "fingerprint": {
+      "nbformat": "4.5",
+      "sourceHash": "01f650e85c95620160b40ed22626dca932e9f700ffe599be060da184dd4d7822"
+    }
+  },
+  {
+    "name": "nbformat 4.4",
+    "notebook": {
+      "nbformat": 4,
+      "nbformat_minor": 4,
+      "cells": [
+        {
+          "cell_type": "code",
+          "source": "x = 1"
+        }
+      ]
+    },
+    "stable": false,
+    "fingerprint": {
+      "nbformat": "4.4",
+      "sourceHash": "2d0de73cf02c85a7afa93a70547ad3779fb69bded444f1d87adad3e952a28eb6"
+    }
+  }
+]

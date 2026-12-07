@@ -22,19 +22,11 @@ import type { BaseCache } from './diffbase';
 import { isPicture, rowDiff } from './diff';
 import type { LineOp, RowDiff } from './diff';
 import type { OutputRenderer } from './ghost';
+import { svg } from './dom';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
 export const STRIP_WIDTH = 60;
 const STRIP_HEIGHT = 28;
 const TICK_WIDTH = 3;
-
-function svg(tag: string, attrs: Record<string, string>): SVGElement {
-  const e = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    e.setAttribute(k, v);
-  }
-  return e;
-}
 
 /** The strip of one item: the grey bar and a tick for each of its marks. */
 export function changeStrip(
@@ -292,6 +284,7 @@ function createRowDetails(deps: RowDeps) {
       more.type = 'button';
       more.className = 'bv-rd-more';
       more.textContent = `+${cut} more \u00b7 show in notebook`;
+      more.title = 'Show every change of this version in the notebook';
       more.addEventListener('click', deps.showInNotebook);
       box.append(more);
     }

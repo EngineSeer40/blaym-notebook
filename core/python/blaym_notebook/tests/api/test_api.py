@@ -17,7 +17,8 @@ import pytest
 
 from blaym_jupyter.adapters.jupyter.auth import Credential, JupyterAuthorizer
 from blaym_notebook.api import ROUTES, ApiRequest, Recording, handle
-from blaym_notebook.api.dispatch import _HANDLERS, MAX_JSON_BODY_BYTES, About, DemoFiles, go_kernel_state
+from blaym_notebook.api.dispatch import _HANDLERS, MAX_JSON_BODY_BYTES, About, go_kernel_state
+from blaym_notebook.recording.lifecycle import DemoFiles
 from blaym_notebook.service.bundle import write_bundle
 from blaym_notebook.api.routes import as_json, match
 from blaym_notebook.recording.registry import Registry
@@ -348,7 +349,7 @@ def test_the_demo_route_copies_and_imports_once_then_only_opens_and_refuses_a_fo
     first = _json(rig.call("POST", "/demo/open", body={}))
     assert first["status"] == "opened" and first["created"] is True and first["path"] == "blaym-demo/blaym_demo.ipynb"
     assert sorted(p.name for p in (root / "blaym-demo").iterdir()) == ["blaym_demo.ipynb", "sentimentdataset.csv"]
-    assert rig.registry.notebook_id_for_path(first["path"]) == first["notebookId"] and rig.registry.recording(first["notebookId"])
+    assert rig.registry.notebook_id_for_path(first["path"]) == first["notebookId"] and not rig.registry.recording(first["notebookId"])
     assert rig.service._events.exploration(first["notebookId"]) is not None
     again = _json(rig.call("POST", "/demo/open", body={}))
     assert again == {**first, "created": False}
@@ -378,3 +379,116 @@ def test_info_carries_version_and_go_kernel_only_when_the_host_says_and_the_go_s
     assert go_kernel_state("linux", "x86_64", False) == "off"
     assert go_kernel_state("darwin", "arm64", True) == "linux_only"
     assert go_kernel_state("linux", "aarch64", True) == "linux_only"
+
+
+def _rooted(rig, tmp_path):
+    """The rig's registry with an editor root holding `a.ipynb` (one cell)."""
+    root = tmp_path / "files"
+    root.mkdir()
+    nb = {"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+        {"id": "c1", "cell_type": "code", "source": "needle = 2", "metadata": {}, "outputs": [], "execution_count": None}]}
+    (root / "a.ipynb").write_text(json.dumps(nb))
+    ids = IdFactory("nb")
+    rig.registry = Registry(FolderRegistryStore(tmp_path), rig.clock, type("I", (), {"new": lambda s: ids()})(),
+                            root=str(root), path_exists=lambda p: (root / p).exists())
+    rig.rec = Recording(rig.service, rig.registry)
+    return nb
+
+
+def _gap_reasons(rig, history_id):
+    return [e.payload.reason.value for e in rig.service._events.events_for(history_id)
+            if e.type == "recording_gap_started"]
+
+
+def test_bind_writes_one_rebound_gap_after_the_first_snapshot_only_when_the_file_differs(rig, tmp_path):
+    from blaym_notebook.recording.outside import content_hash
+    nb = _rooted(rig, tmp_path)
+    mine = rig.register().notebookId  # tab-1 holds a.ipynb
+    targets = []
+    for n in (1, 2):  # two histories whose files are not there: free to bind
+        other = rig.register(f"other-{n}", f"gone{n}.ipynb",
+                             fingerprint={"nbformat": "4.5", "sourceHash": f"z{n}", "cellIds": [f"x{n}"]})
+        rig.call("POST", "/notebooks/close", body={"notebookId": other.notebookId, "instanceId": f"other-{n}"})
+        targets.append(other.notebookId)
+    rig.registry._records[targets[1]]["lastWrittenHash"] = content_hash(nb)  # the second already has this file
+
+    def bind(current, target):
+        r = _json(rig.call("POST", "/notebooks/bind", body={
+            "notebookId": current, "instanceId": "tab-1", "historyId": target, "mode": "bind"}))
+        assert r == {"status": "bound", "notebookId": target, "snapshotWritten": r["snapshotWritten"]}, r
+        assert rig.call("GET", f"/notebooks/{current}/status", query={"instanceId": "tab-1"}).status == 200
+        assert rig.registry.status(current, "tab-1").needsRegister  # the page registers again by path
+        assert rig.register().notebookId == target
+        s = Scenario()
+        s.start(cells=[("c1", "needle = 2")])
+        assert rig.call("POST", "/ingest", body=rig.ingest_body(target, s.events)).status == 200
+        return r["snapshotWritten"]
+
+    assert bind(mine, targets[0]) is True
+    assert _gap_reasons(rig, targets[0]) == ["rebound"]
+    assert bind(targets[0], targets[1]) is False
+    assert _gap_reasons(rig, targets[1]) == []
+    held = _json(rig.call("POST", "/notebooks/bind", body={
+        "notebookId": "nb-x", "instanceId": "tab-1", "historyId": mine, "mode": "bind"}))
+    assert held == {"status": "refused", "reason": "not_active_recorder"}
+
+
+def test_duplicate_copies_the_history_under_a_new_id_and_binds_the_file_to_the_copy(rig, tmp_path):
+    _rooted(rig, tmp_path)
+    exp, _ = rig.seed()
+    rig.registry._records[exp]["recording"] = True
+    before = [e.model_dump_json() for e in rig.service._events.events_for(exp)]
+    r = _json(rig.call("POST", "/notebooks/bind", body={
+        "notebookId": exp, "instanceId": "tab-1", "historyId": exp, "mode": "duplicate"}))
+    copy = r["notebookId"]
+    assert r["status"] == "bound" and copy != exp
+    assert [e.model_dump_json() for e in rig.service._events.events_for(exp)] == before
+    assert [e.type for e in rig.service._events.events_for(copy)] == [e.type for e in
+                                                                           rig.service._events.events_for(exp)]
+    assert rig.registry.notebook_id_for_path("a.ipynb") == copy
+    assert rig.registry._records[copy]["duplicatedFrom"]["notebookId"] == exp
+    assert rig.registry._records[exp]["path"] is None
+    assert rig.registry._records[copy]["recording"] is True
+    assert rig.register().recording is True
+
+
+def test_export_restore_keeps_the_ids_and_binds_copy_gets_new_ids_and_stays_unbound_and_an_existing_path_is_refused(rig, tmp_path):
+    _rooted(rig, tmp_path)
+    exp, branch = rig.seed()
+    root = tmp_path / "files"
+
+    def export(kind, path):
+        return _json(rig.call("POST", "/notebooks/export", body={
+            "explorationId": exp, "branchId": branch, "tick": 2, "kind": kind, "path": path}))
+
+    assert export("restore", "a.ipynb") == {"status": "refused", "reason": "path_exists"}
+    assert export("restore", "../out.ipynb")["error"]
+    assert export("restore", "sub/r.ipynb") == {"status": "refused", "reason": "held"}  # it holds a.ipynb
+    (root / "a.ipynb").unlink()
+    done = export("restore", "sub/r.ipynb")
+    assert done == {"status": "exported", "path": "sub/r.ipynb", "notebookId": exp}
+    text = (root / "sub/r.ipynb").read_text()
+    restored = json.loads(text)
+    assert text.endswith("}\n") and [c["id"] for c in restored["cells"]] == ["c1"]
+    assert restored["cells"][0]["source"] == "needle = 2"
+    assert rig.registry.notebook_id_for_path("sub/r.ipynb") == exp
+    assert export("restore", "sub/again.ipynb")["reason"] == "held"
+    copy = export("copy", "c.ipynb")
+    assert copy == {"status": "exported", "path": "c.ipynb"}
+    assert json.loads((root / "c.ipynb").read_text())["cells"][0]["id"] != "c1"
+    assert rig.registry.notebook_id_for_path("c.ipynb") is None
+
+
+def test_listing_history_candidates_counts_events_without_loading_any_history(rig):
+    exp, _ = rig.seed()
+    rig.call("POST", "/notebooks/close", body={"notebookId": exp, "instanceId": "tab-1"})
+    mine = rig.register("tab-2", "b.ipynb", fingerprint={"nbformat": "4.5", "sourceHash": "z", "cellIds": ["x1"]}).notebookId
+    rig.register("tab-3", "never.ipynb")  # never recorded, same cells: not listed
+    fresh = Service(rig.service._events, rig.service._blobs, FixedTokenAuthorizer(TOKEN), rig.clock,
+                    new_id=IdFactory("svc2"), search_index=MemorySearchIndex(), index_every_edit=True)
+    rig.service = fresh
+    rig.rec = Recording(fresh, rig.registry)
+    assert fresh._exps == {}
+    got = _json(rig.call("GET", f"/notebooks/{mine}/candidates", query={"includeAll": "1"}))
+    assert [(c["notebookId"], c["eventCount"]) for c in got["candidates"]] == [(exp, 2)]
+    assert exp not in fresh._exps  # counting events must not load the whole history

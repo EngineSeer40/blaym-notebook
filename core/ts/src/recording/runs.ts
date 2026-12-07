@@ -1,6 +1,7 @@
 import type { Transport } from './transport';
 import type { RecorderSession } from './session';
-import type { Cancel, Clock, Ids, Scheduler } from './types';
+import type { Clock, Ids } from './types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 /** What the editor shows of one cell after an execution change. */
 export interface CellObservation {

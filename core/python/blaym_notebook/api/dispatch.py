@@ -2,18 +2,19 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import shutil
 import time
 from importlib import resources
-from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 from urllib.parse import unquote
 
 from blaym_notebook_types import (
+    BindHistoryRefused,
+    BindHistoryRequest,
     CreateBranchRequest,
+    ExportNotebookRefused,
+    ExportNotebookRequest,
     EventsBetweenRequest,
     EventsSinceRequest,
     GoKernelState,
@@ -24,7 +25,6 @@ from blaym_notebook_types import (
     NotebookRegistration,
     NotebookRenameRequest,
     NotebookSaveNotice,
-    OpenDemoOpened,
     OpenDemoRefused,
     OpenDemoRequest,
     OutlineRequest,
@@ -34,19 +34,21 @@ from blaym_notebook_types import (
     ResolveCellRevisionRequest,
     SearchRequest,
     SetActiveBranchRequest,
+    StartFreshRequest,
     StateAtRequest,
     TimelineIndexRequest,
 )
 
 from blaym_notebook.ports.blobs import BlobCorrupt, BlobNotFound
-from blaym_notebook.recording.edges import startup_gap
+from blaym_notebook.recording import lifecycle
+from blaym_notebook.recording.edges import point_gap
+from blaym_notebook.recording.lifecycle import DemoFiles
 from blaym_notebook.recording.outputs import OutputLimits, item_from_output
-from blaym_notebook.recording.outside import NotebookParseError, content_hash, parse_notebook
 from blaym_notebook.recording.ports import Clock, Ids, SaveNotices
 from blaym_notebook.recording.registry import Registry
-from blaym_notebook.recording.renames import record_rename
 from blaym_notebook.recording.runs import WriteSink
 from blaym_notebook.service.auth import Unauthorized
+from blaym_notebook.service.bundle import BundleError
 from blaym_notebook.service.core import ImportFailed, Service, ServiceBusy, UnknownHistory
 
 from . import codec
@@ -75,20 +77,6 @@ class ApiResponse:
     status: int
     body: bytes = b""
     headers: Mapping[str, str] = field(default_factory=dict)
-
-
-DEMO_FOLDER = "blaym-demo"
-DEMO_NOTEBOOK = "blaym_demo.ipynb"
-DEMO_FILES = (DEMO_NOTEBOOK, "sentimentdataset.csv")
-
-
-@dataclass(frozen=True)
-class DemoFiles:
-    """Where the demo is copied from (`bundle`: history.json, blobs/ and the two files) and the
-    folder it is copied under (the editor's root, which relative notebook paths are against)."""
-
-    bundle: Path
-    root: Path
 
 
 @dataclass(frozen=True)
@@ -181,21 +169,24 @@ def _ingest(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
 
 
 def _startup_gap(cred, body: IngestRequest, response, rec: Recording) -> None:
-    """O7: after the first snapshot of a session whose predecessor did not close cleanly, one closed
-    gap (source `browser`) says edits may have been lost. Never on a clean reopen."""
+    """After the first snapshot of a session, the registry's pending gap is written as one closed gap:
+    `unknown` (source `browser`) when the previous session did not close cleanly (O7; never on a clean
+    reopen), `rebound` (source `files`: the service refuses client-sent service gaps) after a bind that changed the file."""
     nb = body.explorationId
-    if not rec.registry.startup_unclean(nb):
+    reason = rec.registry.pending_gap(nb)
+    if reason is None:
         return
     taken = [o.root.status == "accepted" and ev.root.type == "notebook_snapshot"
              for ev, o in zip(body.events, response.outcomes)]
     if not any(taken):
         return
-    events = startup_gap(nb, at_ms=int(time.time() * 1000), editor=body.editor, origin_id=body.instanceId)
+    events = point_gap(nb, source="browser" if reason == "unknown" else "files", reason=reason,
+                       at_ms=int(time.time() * 1000), editor=body.editor, origin_id=body.instanceId)
     gap = IngestRequest.model_validate({
         "explorationId": nb, "editor": body.editor, "instanceId": body.instanceId,
         **({"targetBranchId": body.targetBranchId} if body.targetBranchId else {}), "events": events})
     rec.service.ingest(cred, gap)
-    rec.registry.startup_gap_written(nb)  # only after the gap is in: a ServiceBusy keeps the flag
+    rec.registry.gap_written(nb)  # only after the gap is in: a ServiceBusy keeps the flag
 
 
 def _put_blob(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
@@ -231,11 +222,22 @@ def _resolve(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
 
 
 def _register(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
-    return _json(200, rec.registry.register(codec.parse(NotebookRegistration, req.body)))
+    return _json(200, lifecycle.register(rec.registry, codec.parse(NotebookRegistration, req.body)))
 
 
 def _status(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
     return _json(200, rec.registry.status(params["notebookId"], codec.str_param(req.query, "instanceId")))
+
+
+def _list_candidates(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    def event_count(notebook_id: str) -> int:
+        return rec.service.event_count(cred, notebook_id)
+
+    try:
+        return _json(200, lifecycle.list_candidates(rec.registry, event_count, params["notebookId"],
+                                                    req.query.get("includeAll") in ("1", "true")))
+    except KeyError:
+        raise UnknownHistory("this notebook is not known") from None
 
 
 def _close(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
@@ -260,8 +262,8 @@ def _rename(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
     if rec.sink is None or rec.clock is None or rec.ids is None or rec.editor is None:
         raise ApiError(404, "not_supported_here")
     _only_active(rec, body.notebookId, body.instanceId)
-    record_rename(rec.registry, rec.sink, rec.clock, rec.ids, body.oldPath, body.newPath,
-                  editor=rec.editor, origin_id=body.instanceId)
+    lifecycle.rename(rec.registry, rec.sink, rec.clock, rec.ids, body.oldPath, body.newPath,
+                     editor=rec.editor, origin_id=body.instanceId)
     return _json(200, rec.registry.status(body.notebookId, body.instanceId))
 
 
@@ -274,51 +276,39 @@ def _save(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
     return ApiResponse(204)
 
 
+def _bind_history(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    body = codec.parse(BindHistoryRequest, req.body)
+    try:
+        return _json(200, lifecycle.bind(rec.registry, rec.service, cred, body.notebookId, body.instanceId,
+                                         body.historyId, body.mode.value))
+    except (BundleError, ImportFailed):
+        return _json(200, BindHistoryRefused(status="refused", reason="busy"))
+
+
+def _start_fresh(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    body = codec.parse(StartFreshRequest, req.body)
+    return _json(200, lifecycle.start_fresh(rec.registry, body.notebookId, body.instanceId))
+
+
+def _export_notebook(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
+    body = codec.parse(ExportNotebookRequest, req.body)
+    if not rec.registry.root:  # no editor root to write under
+        return _json(200, ExportNotebookRefused(status="refused", reason="not_supported_here"))
+    try:
+        return _json(200, lifecycle.export(rec.registry, rec.service, cred, body))
+    except ValueError as exc:
+        raise BadRequest(str(exc))
+
+
 def _open_demo(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
-    """Copy the demo files under `blaym-demo/`, import the bundled history and adopt the copy as a
-    recording notebook. Opening it again only answers `opened` (`created: false`)."""
     codec.parse(OpenDemoRequest, req.body)
     if rec.demo is None:
         return _json(200, OpenDemoRefused(status="refused", reason="not_supported_here"))
-    rel = f"{DEMO_FOLDER}/{DEMO_NOTEBOOK}"
-    folder = rec.demo.root / DEMO_FOLDER
-    known = rec.registry.notebook_id_for_path(rel)
-    if known is not None and (folder / DEMO_NOTEBOOK).exists():
-        return _json(200, OpenDemoOpened(status="opened", path=rel, notebookId=known, created=False))
-    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
-        return _json(200, OpenDemoRefused(status="refused", reason="folder_not_empty"))
-    made_folder = not folder.exists()
-    copied: list[Path] = []
+    new_id = rec.ids.new() if rec.ids is not None else rec.registry.new_id()
     try:
-        folder.mkdir(parents=True, exist_ok=True)
-        for name in DEMO_FILES:
-            copied.append(folder / name)  # the folder was empty, so whatever lands here is ours
-            shutil.copyfile(rec.demo.bundle / name, folder / name)
-        nb = parse_notebook((folder / DEMO_NOTEBOOK).read_bytes())
-        notebook_id = rec.ids.new() if rec.ids is not None else rec.registry.new_id()
-        rec.service.import_history(cred, rec.demo.bundle, notebook_id)
-        ids = [c.get("id") for c in nb["cells"]]
-        stable = (nb.get("nbformat") == 4 and (nb.get("nbformat_minor") or 0) >= 5
-                  and all(isinstance(i, str) and i for i in ids) and len(set(ids)) == len(ids))
-        source = "\0".join(c["source"] if isinstance(c.get("source"), str) else "".join(c.get("source") or [])
-                           for c in nb["cells"])
-        fingerprint = {"nbformat": f"{nb.get('nbformat')}.{nb.get('nbformat_minor', 0)}",
-                       "sourceHash": hashlib.sha256(source.encode("utf-8")).hexdigest()}
-        if stable:
-            fingerprint["cellIds"] = ids
-        rec.registry.adopt(rel, notebook_id, stable, fingerprint, content_hash(nb))
-    except BaseException as exc:
-        for path in copied:  # only what this call put there
-            path.unlink(missing_ok=True)
-        if made_folder:
-            try:
-                folder.rmdir()
-            except OSError:
-                pass
-        if isinstance(exc, (ImportFailed, NotebookParseError, OSError)):
-            return _json(200, OpenDemoRefused(status="refused", reason="import_failed"))
-        raise
-    return _json(200, OpenDemoOpened(status="opened", path=rel, notebookId=notebook_id, created=True))
+        return _json(200, lifecycle.open_demo(rec.registry, rec.service, cred, rec.demo, new_id))
+    except ImportFailed:
+        return _json(200, OpenDemoRefused(status="refused", reason="import_failed"))
 
 
 def _info(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
@@ -445,8 +435,9 @@ def _viewer_asset(req: ApiRequest, params, cred, rec: Recording) -> ApiResponse:
 
 _HANDLERS: dict[str, Callable[..., ApiResponse]] = {
     "ingest": _ingest, "put_blob": _put_blob, "prepare_outputs": _prepare_outputs,
-    "resolve_cell_revision": _resolve, "register": _register, "status": _status, "close": _close,
-    "rename": _rename, "save": _save, "open_demo": _open_demo,
+    "resolve_cell_revision": _resolve, "register": _register, "status": _status, "list_history_candidates": _list_candidates, "close": _close,
+    "rename": _rename, "save": _save, "bind_history": _bind_history, "start_fresh": _start_fresh,
+    "open_demo": _open_demo, "export_notebook": _export_notebook,
     "info": _info, "state": _state, "outline": _outline, "events_since": _events_since,
     "timeline": _timeline, "events_between": _events_between,
     "search": _search, "create_branch": _create_branch, "set_active_branch": _set_active_branch,

@@ -6,6 +6,7 @@ in through these, so the layer is tested with fakes and reused by another editor
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 
 from blaym_notebook_types import (
@@ -31,6 +32,18 @@ class Ingestor(Protocol):
 
     def cell_revisions(self, exploration_id: str) -> dict[str, int]:
         """The tip revision of every cell."""
+        ...
+
+
+class HistoryImporter(Protocol):
+    """What the demo needs of the service: load a bundled history under a notebook id."""
+
+    def import_history(self, cred: Any, folder: Path, notebook_id: str) -> Any: ...
+
+    def duplicate_history(self, cred: Any, source_id: str, new_id: str) -> Any: ...
+
+    def notebook_at(self, cred: Any, exploration_id: str, branch_id: str, tick: int) -> dict[str, Any]:
+        """The notebook of a branch at a tick as an nbformat document (`LookupError`: cannot be rebuilt)."""
         ...
 
 

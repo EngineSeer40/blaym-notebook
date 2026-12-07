@@ -8,7 +8,7 @@
  */
 import { initialState, navigator } from '../navigation';
 import type { INavState, IView, NavInput, NavRequest } from '../navigation';
-import type { Cancel } from '../recording/types';
+import type { Cancel } from '../shared/schedule';
 import type { Client } from './client';
 import { ClientError } from './host';
 import type { SwitchAnswer } from './host';
@@ -18,7 +18,7 @@ import type { IFocusStore } from './focus';
 export interface SessionOptions {
   client: Client;
   explorationId: string;
-  /** The branch recording goes to, until the outline says otherwise. Empty: the outline's root branch. */
+  /** The branch recording goes to, until the outline says otherwise. Empty: the outline's active branch, else its root. */
   activeBranchId: string;
   /** Hears a failed read. The navigator keeps showing the last good answer. */
   onError?: (error: unknown, request: NavRequest) => void;
@@ -157,10 +157,10 @@ export function createSession(o: SessionOptions): Session {
             explorationId: o.explorationId
           });
           if (!nav.active.branchId) {
-            const root = outline.rootBranchId;
-            nav = { ...initialState(root), connection: nav.connection };
-            owner.setPosition(root);
-            known(root);
+            const start = outline.activeBranchId ?? outline.rootBranchId;
+            nav = { ...initialState(start), connection: nav.connection };
+            owner.setPosition(start);
+            known(start);
           }
           feed({ type: 'outlineReceived', outline });
           return;

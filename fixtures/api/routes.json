@@ -44,6 +44,13 @@
       "response": "NotebookStatus"
     },
     {
+      "name": "list_history_candidates",
+      "method": "GET",
+      "path": "/notebooks/{notebookId}/candidates",
+      "request": "query:includeAll?",
+      "response": "ListHistoryCandidatesResponse"
+    },
+    {
       "name": "close",
       "method": "POST",
       "path": "/notebooks/close",
@@ -63,6 +70,27 @@
       "path": "/notebooks/save",
       "request": "NotebookSaveNotice",
       "response": "none"
+    },
+    {
+      "name": "bind_history",
+      "method": "POST",
+      "path": "/notebooks/bind",
+      "request": "BindHistoryRequest",
+      "response": "BindHistoryResponse"
+    },
+    {
+      "name": "start_fresh",
+      "method": "POST",
+      "path": "/notebooks/start-fresh",
+      "request": "StartFreshRequest",
+      "response": "StartFreshResponse"
+    },
+    {
+      "name": "export_notebook",
+      "method": "POST",
+      "path": "/notebooks/export",
+      "request": "ExportNotebookRequest",
+      "response": "ExportNotebookResponse"
     },
     {
       "name": "open_demo",

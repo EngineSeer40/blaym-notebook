@@ -127,6 +127,8 @@ export interface ObserverDeps {
   onState?: (state: ObserverState) => void;
   onReport?: (report: OutboxReport) => void;
   onStatus?: (status: NotebookStatus) => void;
+  /** The history was bound: the server now answers another notebook id; restart the recorder with it. */
+  onNotebookChanged?: (notebookId: string) => void;
 }
 
 function formatIsStable(nbformat: number, minor: number): boolean {
@@ -189,7 +191,8 @@ export class NotebookObserver {
         switching: deps.switching,
         onState: deps.onState,
         onReport: deps.onReport,
-        onStatus: deps.onStatus
+        onStatus: deps.onStatus,
+        onNotebookChanged: deps.onNotebookChanged
       }
     );
     this.instanceId = this.session.instanceId;
@@ -254,30 +257,6 @@ export class NotebookObserver {
     this.session.flushTyping();
     this.session.stopForOtherTab();
     void this.waitForTakeover(this.notebookId);
-  }
-
-  /**
-   * "Record here": take recording from another tab (the lock, when it is in
-   * this browser) or editor (the registry, with `takeover`).
-   */
-  async recordHere(): Promise<void> {
-    const state = this.session.state;
-    const id = this.notebookId;
-    if (state.kind !== 'inactive' || state.reason === 'collaboration' || !id) {
-      return;
-    }
-    if (state.reason === 'other_tab') {
-      this.deps.election.cancelTakeover?.();
-      if (!(await this.deps.election.steal?.(id))) {
-        return;
-      }
-      if (this.disposed) {
-        this.deps.election.releaseLock?.();
-        return;
-      }
-      await this.startSession(id);
-    }
-    await this.session.takeover();
   }
 
   /** A tab that lost the election takes over when the holder goes away. */
@@ -356,6 +335,7 @@ export class NotebookObserver {
     this.deps.election.cancelTakeover?.();
     this.sharedDisconnect?.();
     this.disposers.splice(0).forEach(d => d());
+    this.deps.election.releaseLock?.();
     this.cellHandlers.forEach((h, c) => c.changed.disconnect(h));
     this.cellHandlers.clear();
     this.session.close();

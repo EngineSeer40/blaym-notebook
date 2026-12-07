@@ -10,8 +10,9 @@ import type { ContextEntry } from './context';
 import type { Session } from './session';
 import type { Timelines } from './timelines';
 import { renderIcon } from './icons';
-import { branchLabel } from './treelayout';
+import { branchLabel } from './tree/layout';
 import { ROW_HEIGHT, formatTime } from './versions';
+import { TEST_IDS } from './testids';
 
 export const SEARCH_PAUSE_MS = 250;
 const SEARCH_LIMIT = 50;
@@ -139,6 +140,7 @@ export function createSearch(
     inner.replaceChildren(
       ...rows.map((r, i) => {
         const row = el('bv-version bv-hit');
+        row.setAttribute('data-testid', TEST_IDS.searchHit);
         row.setAttribute('role', 'option');
         row.setAttribute('aria-selected', 'false');
         row.style.setProperty('top', `${i * ROW_HEIGHT}px`);

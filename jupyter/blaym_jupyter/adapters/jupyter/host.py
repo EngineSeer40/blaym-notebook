@@ -20,7 +20,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from blaym_notebook.api import Recording
-from blaym_notebook.api.dispatch import About, DemoFiles, go_kernel_state
+from blaym_notebook.api.dispatch import About, go_kernel_state
+from blaym_notebook.recording.lifecycle import DemoFiles
 from blaym_notebook_types import GoKernelState
 from blaym_notebook.api.bound import BoundIngestor, ServiceProbe
 from blaym_notebook.local import open_service
@@ -90,6 +91,7 @@ class BlaymHost:
                 probe=ServiceProbe(self.service, self._credential),
                 alive_window_ms=config.alive_window_ms,
                 path_exists=lambda p: (base / p).exists(),
+                root=str(base.resolve()),
             )
             self.scheduler = ThreadScheduler()
             ingestor = BoundIngestor(self.service, self._credential)

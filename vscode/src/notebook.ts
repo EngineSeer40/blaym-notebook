@@ -13,9 +13,9 @@ import type {
   AuthorSignal,
   CellView,
   Clock,
-  Ids,
-  Scheduler
+  Ids
 } from '../../core/ts/src/recording/types';
+import type { Scheduler } from '../../core/ts/src/shared/schedule';
 import { watchKernel } from './kernel';
 import { toNbformatOutputs } from './outputs';
 import { blaym } from './state';

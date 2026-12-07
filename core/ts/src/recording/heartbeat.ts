@@ -4,7 +4,7 @@ import type {
   OpenGap
 } from 'blaym-notebook-types';
 import type { Transport } from './transport';
-import type { Cancel, Scheduler } from './types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 export interface HeartbeatOptions {
   transport: Transport;
@@ -24,6 +24,8 @@ export interface HeartbeatOptions {
   snapshotPending: () => boolean;
   /** Close a gap the browser opened (enqueue its `recording_gap_ended`). */
   closeGap: (gap: OpenGap) => void;
+  /** A register answered another notebook id (the history was bound): the heartbeat has stopped; start again with this id. */
+  onNotebookChanged?: (notebookId: string) => void;
   onError?: (kind: 'register' | 'status', error: unknown) => void;
 }
 
@@ -108,6 +110,11 @@ export class Heartbeat {
 
   private handle(status: NotebookStatus): void {
     if (this.ended) {
+      return;
+    }
+    if (status.notebookId !== this.o.notebookId) {
+      this.stop();
+      this.o.onNotebookChanged?.(status.notebookId);
       return;
     }
     this.o.onStatus?.(status);

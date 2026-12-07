@@ -69,7 +69,7 @@ def test_first_register_creates_a_record_with_recording_off(env):
     files = list((env.root / "notebooks").glob("*_metadata.json"))
     assert [f.name for f in files] == ["nb1_metadata.json"]
     data = json.loads(files[0].read_text())
-    assert data["recording"] is False and data["path"] == "a.ipynb" and data["version"] == 1
+    assert data["recording"] is False and data["path"] == "a.ipynb" and data["version"] == 2
 
 
 def test_one_instance_records_a_notebook_and_a_stale_one_or_a_takeover_hands_it_over(env):
@@ -109,6 +109,38 @@ def test_rename_copy_and_move_follow_or_split_the_notebook_id(env):
     assert m.notebookId == a.notebookId and m.recording is True
     assert [n.code for n in m.notices] == ["moved"]
     assert len(env.store.load_all()) == 2
+
+
+class _Probe:
+    def __init__(self, cells):
+        self.cells = cells
+
+    def runs_open(self, exploration_id):
+        return 0
+
+    def cell_revisions(self, exploration_id):
+        return dict(self.cells)
+
+    def open_gaps(self, exploration_id):
+        return []
+
+
+def test_a_move_and_the_bind_list_measure_the_history_now_not_the_record(tmp_path):
+    probe = _Probe({"c1": 1, "c2": 1})
+    env = Env(tmp_path, probe=probe)
+    env.files.add("a.ipynb")
+    a = env.reg.register(registration(setRecording=True))  # registered with c1, c2
+    probe.cells = {f"c{i}": 1 for i in range(1, 6)}  # work after the last open: the history now has c1..c5
+    five = dict(ids=tuple(f"c{i}" for i in range(1, 6)), source_hash="later")
+    env.files.add("copy.ipynb")  # (a) the original is present: a copy, listed for binding by what the history holds now
+    c = env.reg.register(registration(path="copy.ipynb", instance="i2", **five))
+    assert c.notebookId != a.notebookId and [n.code for n in c.notices] == ["copied"]
+    listed = env.reg.candidates(c.notebookId, False)
+    assert [(x["notebookId"], x["sharedCells"]) for x in listed] == [(a.notebookId, 1.0)]
+    env.files.discard("a.ipynb")  # (b) the original is gone: the file is that notebook, moved
+    env.files.add("moved.ipynb")
+    m = env.reg.register(registration(path="moved.ipynb", instance="i3", **five))
+    assert m.notebookId == a.notebookId and [n.code for n in m.notices] == ["moved"]
 
 
 def test_aliases_and_liveness(env):
@@ -319,10 +351,55 @@ def test_an_adopted_notebook_is_a_clean_recording_record_the_watcher_ignores_and
     nb = parse_notebook(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
         {"id": "c1", "cell_type": "code", "source": "x = 1", "metadata": {}, "outputs": []}]}))
     digest = content_hash(nb)
-    env.reg.adopt("blaym-demo/d.ipynb", "demo-id", True, {"nbformat": "4.5", "sourceHash": "h", "cellIds": ["c1"]}, digest)
+    env.reg.adopt("blaym-demo/d.ipynb", "demo-id", nb, digest)
+    assert env.reg.recording("demo-id") is False and env.reg.watched() == []
+    assert env.reg.register(registration(path="blaym-demo/d.ipynb", ids=("c1",), setRecording=True)).recording
     assert env.reg.watched() == [("demo-id", "blaym-demo/d.ipynb", digest)]
     decision = OutsideChangeDetector(env.clock, env.ids, editor="jupyterlab", origin_id="w").inspect(
         "demo-id", "blaym-demo/d.ipynb", nb, digest, {})
     assert decision.kind == "ignore" and decision.event is None
-    status = env.restart().reg.register(registration(path="blaym-demo/d.ipynb", ids=("c1",)))
+    status = env.restart().reg.register(registration(path="blaym-demo/d.ipynb", ids=("c1",), source_hash="other"))
     assert status.notebookId == "demo-id" and status.recording
+
+
+def test_the_same_file_seen_from_two_roots_stays_one_record_and_is_never_moved(tmp_path):
+    files = {"/w/proj/nb.ipynb"}
+    ids = Counter()
+    clock = FakeClock()
+
+    def open_from(root):
+        base = root.rstrip("/") + "/"
+        return Registry(FolderRegistryStore(tmp_path), clock, ids, root=root,
+                        path_exists=lambda p: base + p in files, abs_exists=files.__contains__)
+
+    first = open_from("/w/proj").register(registration(path="nb.ipynb"))
+    wider = open_from("/w")
+    status = wider.register(registration(path="proj/nb.ipynb"))
+    assert status.notebookId == first.notebookId and status.notices == []
+    rec = wider._records[first.notebookId]
+    assert (rec["root"], rec["path"], rec["previousPaths"], rec["version"]) == ("/w", "proj/nb.ipynb", [], 2)
+    assert open_from("/w").scan(lambda p: "/w/" + p in files) == []
+
+
+def test_a_confident_match_gets_its_own_record_and_is_listed_a_partial_one_only_with_include_all(env):
+    ids = tuple(f"c{i}" for i in range(10))
+    a = env.reg.register(registration(ids=ids, setRecording=True))
+    env.files.discard("a.ipynb")  # the original is gone
+    env.files.add("half.ipynb")
+    p = env.reg.register(registration(path="half.ipynb", ids=ids[:5] + ("x1", "x2", "x3", "x4", "x5")))
+    assert p.notebookId != a.notebookId and p.recording is False and p.notices == []
+    assert env.reg.candidates(p.notebookId, False) == []
+    assert [c["notebookId"] for c in env.reg.candidates(p.notebookId, True)] == [a.notebookId]
+    env.files.add("whole.ipynb")  # the whole file with the original gone is that notebook, moved
+    w = env.reg.register(registration(path="whole.ipynb", instance="i2", ids=ids))
+    assert w.notebookId == a.notebookId and [n.code for n in w.notices] == ["moved"]
+
+
+def test_a_second_identical_register_writes_nothing(env):
+    env.reg.register(registration())
+    saves = []
+    real = env.store.save
+    env.store.save = lambda *a, **k: (saves.append(a), real(*a, **k))[1]
+    env.clock._ms += 1000
+    env.reg.register(registration())
+    assert saves == []

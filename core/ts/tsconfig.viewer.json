@@ -12,5 +12,5 @@
     "types": [],
     "skipLibCheck": true
   },
-  "include": ["src/viewer/*", "src/navigation/*"]
+  "include": ["src/viewer/*", "src/viewer/ghost/*", "src/viewer/tree/*", "src/navigation/*"]
 }

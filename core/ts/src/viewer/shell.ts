@@ -1,6 +1,7 @@
 /**
  * The page layout: a header (notebook name and connection note), a toolbar of
- * three bordered sections (Branch, Search, View) and two regions, the side
+ * bordered sections (Branch, Search, View, and History when other histories
+ * share the notebook's cells) and two regions, the side
  * panel and the ghost book (with the conversation region under it). The card
  * fills the panel's height and the regions scroll inside it. Wide puts the two
  * side by side, narrow stacks them (see `viewer.css`).
@@ -10,6 +11,7 @@ import type { AboutLabel } from './about';
 import { renderIcon } from './icons';
 import { LOGO_OFFSET, LOGO_PATHS, LOGO_VIEWBOX } from '../logo';
 import type { VersionMode } from './modes';
+import { TEST_IDS } from './testids';
 
 export type ShellStatus = 'live' | 'ghost' | 'catchingUp' | 'disconnected';
 
@@ -25,11 +27,15 @@ export interface Shell {
   setNotebook(path: string): void;
   /** `newCount`: changes recorded since the user started looking back. Live and plain looking back show nothing: the ghost header says the rest. */
   setStatus(status: ShellStatus, newCount?: number): void;
-  /** The line shown when another tab or editor holds recording (`null` hides it); `onRecordHere` hears its button. */
+  /** The line shown when another tab or editor holds recording (`null` hides it). */
   setRecorder(line: { text: string; tooltip: string } | null): void;
   /** The version label before the logo (`null` hides it). */
   setAbout(label: AboutLabel | null): void;
-  onRecordHere(fn: () => void): void;
+  /** The History section with "Bind records": shown while other histories share this notebook's cells. */
+  setBind(shown: boolean): void;
+  onBind(fn: () => void): void;
+  /** The popup lives here, over the card. */
+  readonly bindSlot: HTMLElement;
   /** The switch line: a calm "switching…" while it runs, a problem to dismiss, the return point. All absent hides it. */
   setSwitch(line: SwitchLine | null): void;
   /** Shows one view of the side panel. */
@@ -132,6 +138,7 @@ export function createShell(root: HTMLElement): Shell {
   const card = div('bv-card');
   const header = div('bv-header');
   const name = div('bv-notebook-name');
+  name.setAttribute('data-testid', TEST_IDS.notebookName);
   const nameText = document.createElement('span');
   name.append(notebookIcon(), nameText);
   const status = div('bv-status');
@@ -139,18 +146,22 @@ export function createShell(root: HTMLElement): Shell {
   const recorder = div('bv-recorder');
   recorder.hidden = true;
   const recorderText = document.createElement('span');
-  const recordHere = document.createElement('button');
-  recordHere.type = 'button';
-  recordHere.className = 'bv-record-here';
-  recordHere.textContent = 'record here';
-  let recordClicked: () => void = () => undefined;
-  recordHere.addEventListener('click', () => recordClicked());
-  recorder.append(recorderText, recordHere);
+  recorder.append(recorderText);
+  const bindButton = document.createElement('button');
+  bindButton.type = 'button';
+  bindButton.className = 'bv-segment';
+  bindButton.textContent = 'Bind records';
+  bindButton.title = 'Other histories share this notebook\'s cells';
+  bindButton.setAttribute('data-testid', TEST_IDS.bindButton);
+  let bindClicked: () => void = () => undefined;
+  bindButton.addEventListener('click', () => bindClicked());
+  const bindSlot = div('bv-bind-slot');
   const switchLine = div('bv-switch');
   switchLine.hidden = true;
   const find = document.createElement('input');
   find.type = 'search';
   find.className = 'bv-search';
+  find.setAttribute('data-testid', TEST_IDS.searchInput);
   find.placeholder = 'history…';
   find.setAttribute('aria-label', 'search history');
   let searched: (text: string) => void = () => undefined;
@@ -176,6 +187,7 @@ export function createShell(root: HTMLElement): Shell {
   sessionButton.type = 'button';
   sessionButton.className = 'bv-segment';
   sessionButton.textContent = 'by session';
+  sessionButton.title = 'Group the list by working session';
   sessionButton.addEventListener('click', () =>
     groupingChanged(groupingMode === 'sessions' ? 'grouped' : 'sessions')
   );
@@ -197,10 +209,16 @@ export function createShell(root: HTMLElement): Shell {
     (box.lastElementChild as HTMLElement).append(...parts);
     return box;
   };
+  const bindWrap = div('bv-segmented');
+  bindWrap.setAttribute('role', 'group');
+  bindWrap.append(bindButton);
+  const historySection = section('History', bindWrap);
+  historySection.hidden = true;
   toolbar.append(
     section('Branch', branches),
     section('Search', find),
-    section('View', grouping, diffToggle)
+    section('View', grouping, diffToggle),
+    historySection
   );
   const switchBar = div('bv-switch-bar');
   switchBar.append(switchLine);
@@ -217,7 +235,15 @@ export function createShell(root: HTMLElement): Shell {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'bv-tab';
+    b.setAttribute(
+      'data-testid',
+      view === 'tree' ? TEST_IDS.tabTree : TEST_IDS.tabChanges
+    );
     b.textContent = text;
+    b.title =
+      view === 'tree'
+        ? 'Show the history as a tree of branches'
+        : 'Show the list of changes';
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => viewChanged(view));
     tabButtons.set(view, b);
@@ -250,7 +276,7 @@ export function createShell(root: HTMLElement): Shell {
   scroll.append(main);
   body.append(panel, scroll);
 
-  card.append(header, toolbar, switchBar, body);
+  card.append(header, toolbar, switchBar, body, bindSlot);
   const wrap = div('bv-shell');
   wrap.append(card);
   root.append(wrap);
@@ -279,9 +305,13 @@ export function createShell(root: HTMLElement): Shell {
       about.textContent = label?.text ?? '';
       about.title = label?.tooltip ?? '';
     },
-    onRecordHere(fn) {
-      recordClicked = fn;
+    setBind(shown) {
+      historySection.hidden = !shown;
     },
+    onBind(fn) {
+      bindClicked = fn;
+    },
+    bindSlot,
     setSwitch(line) {
       switchLine.replaceChildren();
       switchLine.hidden = !line || (!line.busy && !line.problem);
@@ -294,7 +324,7 @@ export function createShell(root: HTMLElement): Shell {
       const act = (text: string, onClick: () => void, title: string) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'bv-record-here bv-switch-btn';
+        b.className = 'bv-action bv-switch-btn';
         b.textContent = text;
         b.title = title;
         b.addEventListener('click', onClick);

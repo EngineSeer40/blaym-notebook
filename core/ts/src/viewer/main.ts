@@ -8,6 +8,9 @@ import {
   watchRecorder,
   windowPort
 } from './host';
+import { openBind } from './bind';
+import { el } from './dom';
+import { TEST_IDS } from './testids';
 import { createBaseCache } from './diffbase';
 import { createGhost } from './ghost';
 import { createOutputRenderer, createQuickOutputRenderer } from './outputs';
@@ -59,8 +62,13 @@ const session = createSession({
   client,
   explorationId,
   activeBranchId: params.get('branch') ?? '',
-  switchHost: requestSwitch
+  switchHost: branchId =>
+    requestSwitch(branchId, undefined, () =>
+      askUnsaved ? askUnsaved() : Promise.resolve(false)
+    )
 });
+/** Asks in this page whether to save the notebook's unsaved changes and switch (set once the shell exists). */
+let askUnsaved: (() => Promise<boolean>) | undefined;
 
 /** The remembered side panel choices; the webview may block local storage, so every use is guarded. */
 const STORE_KEY = 'blaym-panel';
@@ -91,6 +99,55 @@ function remember(patch: object): void {
 const app = document.getElementById('app');
 if (app) {
   const shell = createShell(app);
+  askUnsaved = () =>
+    new Promise<boolean>(resolve => {
+      const slot = shell.bindSlot;
+      const box = el('div', 'bv-bind-box');
+      const popup = el('div', 'bv-bind-popup');
+      popup.append(box);
+      const answer = (accept: boolean) => {
+        slot.replaceChildren();
+        resolve(accept);
+      };
+      const button = (
+        text: string,
+        testId: string,
+        accept: boolean,
+        title: string
+      ) => {
+        const b = el('button', 'bv-button', text);
+        b.type = 'button';
+        b.title = title;
+        b.setAttribute('data-testid', testId);
+        b.addEventListener('click', () => answer(accept));
+        return b;
+      };
+      const buttons = el('div', 'bv-bind-buttons');
+      buttons.append(
+        button(
+          'Cancel',
+          TEST_IDS.unsavedCancel,
+          false,
+          'Stay on this branch and keep your unsaved changes'
+        ),
+        button(
+          'Save and switch',
+          TEST_IDS.unsavedSave,
+          true,
+          'Save the notebook, then switch'
+        )
+      );
+      box.append(
+        el('div', 'bv-bind-title', 'Unsaved changes'),
+        el(
+          'div',
+          undefined,
+          'This notebook has changes that are not saved. Save them and switch, or cancel and stay as you are.'
+        ),
+        buttons
+      );
+      slot.replaceChildren(popup);
+    });
   // The version label is a courtesy: no answer, no label.
   void client
     .request('info', {})
@@ -309,7 +366,31 @@ if (app) {
   session.subscribe(renderSwitch);
   renderView();
   renderSwitch();
-  shell.onRecordHere(watchRecorder(line => shell.setRecorder(line)));
+  let bindInstance: string | undefined;
+  watchRecorder((line, instanceId) => {
+    shell.setRecorder(line);
+    if (instanceId === bindInstance) {
+      return;
+    }
+    // a new recorder id: ask once whether other histories share this notebook's cells
+    bindInstance = instanceId;
+    shell.setBind(false);
+    if (instanceId) {
+      void client
+        .candidates({ notebookId: explorationId })
+        .then(r => {
+          if (bindInstance === instanceId) {
+            shell.setBind(r.candidates.length > 0);
+          }
+        })
+        .catch(() => undefined);
+    }
+  });
+  shell.onBind(() => {
+    if (bindInstance) {
+      openBind(shell.bindSlot, client, explorationId, bindInstance);
+    }
+  });
 
   const showEntries = () => {
     const entries = timelines.viewed();

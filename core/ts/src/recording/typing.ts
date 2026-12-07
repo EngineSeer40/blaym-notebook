@@ -1,4 +1,5 @@
-import type { AuthorMark, Clock, EventDraft, Scheduler, Cancel } from './types';
+import type { AuthorMark, Clock, EventDraft } from './types';
+import type { Scheduler, Cancel } from '../shared/schedule';
 
 export interface TypingOptions {
   scheduler: Scheduler;

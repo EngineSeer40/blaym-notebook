@@ -6,7 +6,7 @@ import {
   layoutTree,
   pickTarget,
   rowsAt
-} from '../../viewer/treelayout';
+} from '../../viewer/tree/layout';
 
 const entry = (
   tick: number,

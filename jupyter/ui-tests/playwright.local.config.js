@@ -11,7 +11,7 @@ module.exports = {
   testDir: path.join(__dirname, 'tests'),
   testMatch: process.env.BLAYM_SPEC
     ? new RegExp(process.env.BLAYM_SPEC)
-    : /end-to-end\.spec\.ts/,
+    : /(recording|branching)\.spec\.ts/,
   reporter: [['list']],
   workers: 1,
   retries: 0,
@@ -22,6 +22,8 @@ module.exports = {
     baseURL: `http://127.0.0.1:${process.env.BLAYM_PORT}`,
     // no token header: the page signs in by cookie (open the Lab URL with ?token=), as a person's browser does;
     // the test's own API client keeps the header (see end-to-end.spec.ts)
+    // a stuck click or fill fails within seconds and names its step, not at the 7-minute test timeout
+    actionTimeout: 15000,
     trace: 'off',
     video: 'off',
     launchOptions: { executablePath: process.env.BLAYM_CHROMIUM }

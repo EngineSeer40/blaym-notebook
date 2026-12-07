@@ -120,6 +120,20 @@ def test_late_delivery_to_a_non_active_branch_and_unknown_target():
     assert rig.outcomes([s.events[-1]], target="nope")[0].reason == "unknown_branch"
 
 
+def test_outline_names_the_active_branch():
+    rig, s, ids = setup()
+    root = ids["main"]
+    child = create(rig, root, 1).branch.branchId
+
+    def active(r):
+        return r.service.outline(TOKEN, OutlineRequest(explorationId=rig.exp)).activeBranchId
+
+    assert active(rig) == root
+    rig.service.set_active_branch(TOKEN, SetActiveBranchRequest(explorationId=rig.exp, branchId=child))
+    assert active(rig) == child
+    assert active(fresh_service(rig)) == child  # a reload reads it from the store
+
+
 # -- generated multi-branch histories through the service ---------------------------
 
 
@@ -170,7 +184,8 @@ def run_generated(rig, h, rnd, sample=True):
             assert isinstance(rig.state(br, t), RebuildOk)
     stored = rig.stored()
     assert [key(e) for e in stored] == [key(_expected(e), ids) for e in h.events[:len(stored)]]
-    assert rig.service.outline(TOKEN, OutlineRequest(explorationId=rig.exp)) == build_outline(stored).outline
+    expected = build_outline(stored).outline.model_copy(update={"activeBranchId": active_model})
+    assert rig.service.outline(TOKEN, OutlineRequest(explorationId=rig.exp)) == expected
     return ids
 
 

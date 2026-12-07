@@ -24,9 +24,9 @@ import type {
   Clock,
   EventDraft,
   Ids,
-  NotebookView,
-  Scheduler
+  NotebookView
 } from './types';
+import type { Scheduler } from '../shared/schedule';
 import { readView } from './view';
 
 export type RecorderState =
@@ -69,6 +69,8 @@ export interface RecorderSessionDeps {
   onState?: (state: RecorderState) => void;
   onReport?: (report: OutboxReport) => void;
   onStatus?: (status: NotebookStatus) => void;
+  /** The server answered another notebook id (the history was bound): the session has stopped; restart it with this id. */
+  onNotebookChanged?: (notebookId: string) => void;
 }
 
 /** The editor-neutral part of recording one notebook: events, outbox, heartbeat, gaps. */
@@ -86,6 +88,7 @@ export class RecorderSession {
   private sentAliases = '{}';
   private recordingOn = false;
   private starting = false;
+  private realigning = false;
   /** The `switched_off` gap is open: no snapshot closes it until recording is on again. */
   private goingOff = false;
   private pending: Array<Promise<unknown>> = [];
@@ -197,11 +200,31 @@ export class RecorderSession {
     }
   }
 
-  /** The editor's model object was replaced: a resync. */
+  /** The editor's model object was replaced: a resync (after a realignment when ids are unstable). */
   modelReplaced(): void {
-    if (this.recordingOn) {
-      this.outbox?.requestResync('model_replaced');
+    void this.realignThenResync('model_replaced');
+  }
+
+  /**
+   * Unstable ids: a reload gave every cell a new editor id, so start the identity
+   * afresh and align with the recorded tip (as at page open) before the snapshot.
+   */
+  private async realignThenResync(reason: string): Promise<void> {
+    if (!this.recordingOn) {
+      return;
     }
+    if (!this.identity.stable && this.lastStatus) {
+      this.realigning = true;
+      try {
+        this.resetIdentity();
+        await this.align();
+      } catch (e) {
+        this.setState({ kind: 'problem', detail: String(e) });
+      } finally {
+        this.realigning = false;
+      }
+    }
+    this.outbox?.requestResync(reason);
   }
 
   /** The user cleared the outputs of a cell (the editor's id). */
@@ -226,7 +249,7 @@ export class RecorderSession {
   close(): void {
     this.closed = true;
     this.disposers.splice(0).forEach(d => d());
-    this.heartbeat?.stop();
+    this.heartbeat?.close();
     this.outbox?.close();
   }
 
@@ -288,6 +311,7 @@ export class RecorderSession {
       heartbeatMs: d.settings?.heartbeatMs ?? 15000,
       registration: () => this.registration(),
       onStatus: s => this.onStatus(s),
+      onNotebookChanged: id => this.deps.onNotebookChanged?.(id),
       onActive: active => {
         if (active) {
           this.outbox?.resume();
@@ -328,7 +352,7 @@ export class RecorderSession {
 
   process(): void {
     const grouper = this.grouper;
-    if (this.closed || !grouper || !this.recordingOn) {
+    if (this.closed || !grouper || !this.recordingOn || this.realigning) {
       return;
     }
     if (this.deps.switching?.() || this.outbox?.needsResync) {
@@ -337,7 +361,11 @@ export class RecorderSession {
     this.deps.ensureIds?.();
     const r = this.reconciler.reconcile(this.view, this.identity);
     if (r.kind === 'resync') {
-      this.outbox?.requestResync(`reconcile:${r.reason}`);
+      if (r.reason === 'replaced') {
+        void this.realignThenResync(`reconcile:${r.reason}`);
+      } else {
+        this.outbox?.requestResync(`reconcile:${r.reason}`);
+      }
       return;
     }
     r.edits.forEach(e => grouper.edit(e.cellId, e.code));

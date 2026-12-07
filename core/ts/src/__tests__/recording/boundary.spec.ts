@@ -9,7 +9,7 @@ const files: string[] = readdirSync(DIR)
   .filter((f: string) => f.endsWith('.ts'))
   .sort();
 
-/** src/recording/ may import only blaym-notebook-types and itself. */
+/** src/recording/ may import only blaym-notebook-types, itself and shared/. */
 export function importsOf(source: string): string[] {
   const found: string[] = [];
   const patterns = [
@@ -29,7 +29,8 @@ export function importsOf(source: string): string[] {
 
 export function violations(source: string): string[] {
   return importsOf(source).filter(
-    spec => spec !== 'blaym-notebook-types' && !/^\.\/[a-z]+$/.test(spec)
+    spec => spec !== 'blaym-notebook-types' && !/^\.\/[a-z]+$/.test(spec) &&
+      !/^\.\.\/shared\/[a-z]+$/.test(spec)
   );
 }
 

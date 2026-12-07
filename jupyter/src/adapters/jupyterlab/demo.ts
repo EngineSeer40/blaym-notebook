@@ -20,7 +20,8 @@ const REFUSALS: Record<string, string> = {
 export function addDemoCommand(
   app: JupyterFrontEnd,
   palette: ICommandPalette | null,
-  mainMenu: IMainMenu | null
+  mainMenu: IMainMenu | null,
+  onCreated: (path: string) => void = () => undefined
 ): void {
   app.commands.addCommand(OPEN_DEMO, {
     label: 'Open the Blaym demo',
@@ -46,6 +47,9 @@ export function addDemoCommand(
         return;
       }
       if (result.status === 'opened') {
+        if (result.created) {
+          onCreated(result.path);
+        }
         await app.commands.execute('docmanager:open', {
           path: result.path,
           factory: 'Notebook'

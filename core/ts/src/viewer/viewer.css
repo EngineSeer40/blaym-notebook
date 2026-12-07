@@ -1,3 +1,21 @@
+/* Button colours, tuned here. Every viewer button reads these and nothing else. */
+:root {
+  /* Fill of a button at rest. */
+  --bv-btn-surface: color-mix(in srgb, var(--bv-fg) 6%, transparent);
+  /* Fill of a button under the pointer. */
+  --bv-btn-surface-hover: color-mix(in srgb, var(--bv-fg) 12%, transparent);
+  /* The barely visible edge of a button and of a segmented group. */
+  --bv-btn-edge: color-mix(in srgb, var(--bv-fg) 10%, transparent);
+  /* Text of a button. */
+  --bv-btn-text: var(--bv-fg);
+  /* Fill of a button that is on (a pressed switch, an open menu). */
+  --bv-btn-on: color-mix(in srgb, var(--bv-primary) 20%, transparent);
+  /* Fill of a button that is on and under the pointer. */
+  --bv-btn-on-hover: color-mix(in srgb, var(--bv-primary) 28%, transparent);
+  /* Text of a button that is on. */
+  --bv-btn-on-text: var(--bv-primary);
+}
+
 body {
   margin: 0;
   background: var(--bv-bg);
@@ -92,13 +110,14 @@ body {
   display: none;
 }
 
-.bv-record-here {
-  padding: 2px 8px;
-  border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
-  background: transparent;
-  color: var(--bv-primary);
+.bv-action {
+  padding: 4px 10px;
+  border: 1px solid var(--bv-btn-edge);
+  border-radius: 6px;
+  background: var(--bv-btn-surface);
+  color: var(--bv-btn-text);
   font: inherit;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -307,6 +326,7 @@ body {
 }
 
 .bv-card {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -464,52 +484,47 @@ body {
 }
 
 .bv-button {
-  padding: 2px 8px;
-  border: 1px solid color-mix(in srgb, var(--bv-primary) 40%, transparent);
-  border-radius: var(--bv-radius-sm);
-  background: color-mix(in srgb, var(--bv-primary) 10%, transparent);
-  color: var(--bv-primary);
+  padding: 4px 10px;
+  border: 1px solid var(--bv-btn-edge);
+  border-radius: 6px;
+  background: var(--bv-btn-surface);
+  color: var(--bv-btn-text);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
-}
-
-.bv-button:disabled {
-  border-color: var(--bv-border);
-  background: transparent;
-  color: var(--bv-muted);
-  cursor: default;
 }
 
 .bv-segmented {
   display: flex;
-  border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border: 1px solid var(--bv-btn-edge);
+  border-radius: 6px;
   overflow: hidden;
 }
 
 .bv-segment {
   flex: 1;
-  padding: 3px 6px;
+  padding: 4px 10px;
   border: 0;
-  background: transparent;
-  color: var(--bv-muted);
+  border-radius: 0;
+  background: var(--bv-btn-surface);
+  color: var(--bv-btn-text);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
 .bv-segment + .bv-segment {
-  border-left: 1px solid var(--bv-border);
-}
-
-.bv-segment[aria-pressed='true'] {
-  background: color-mix(in srgb, var(--bv-primary) 10%, transparent);
-  color: var(--bv-primary);
+  border-left: 1px solid var(--bv-btn-edge);
 }
 
 .bv-button:focus-visible,
 .bv-segment:focus-visible,
+.bv-action:focus-visible,
+.bv-branch-rename:focus-visible {
+  outline: 1px solid var(--bv-primary);
+  outline-offset: 1px;
+}
+
 .bv-version-list:focus-visible {
   outline: 1px solid var(--bv-primary);
   outline-offset: -1px;
@@ -1496,7 +1511,6 @@ body {
 /* S8: the buttons that make and switch branches, and the switch line under the header. */
 .bv-continue {
   flex: none;
-  color: var(--bv-primary);
 }
 
 .bv-continue-name {
@@ -1509,11 +1523,6 @@ body {
   color: inherit;
   font: inherit;
   font-size: 11px;
-}
-
-.bv-continue:disabled {
-  color: var(--bv-muted);
-  cursor: default;
 }
 
 .bv-switch-bar {
@@ -1686,14 +1695,12 @@ body {
   white-space: nowrap;
 }
 
-.bv-branch-row[aria-selected='true'] .bv-branch-rename {
-  color: inherit;
-}
-
 .bv-branch-rename {
+  padding: 4px 10px;
   border: 0;
-  background: transparent;
-  color: var(--bv-primary);
+  border-radius: 6px;
+  background: var(--bv-btn-surface);
+  color: var(--bv-btn-text);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -1760,4 +1767,98 @@ body {
 
 .bv-book-head .bv-label {
   font-size: 11px;
+}
+
+/* "Bind history": the popup over the card */
+.bv-bind-slot:empty {
+  display: none;
+}
+
+.bv-bind-popup {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.bv-bind-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, 90%);
+  max-height: 80%;
+  padding: 12px;
+  border: 1px solid var(--bv-border);
+  border-radius: var(--bv-radius-sm);
+  background: var(--bv-card);
+}
+
+.bv-bind-title {
+  font-weight: 600;
+}
+
+.bv-bind-list {
+  overflow-y: auto;
+  border: 1px solid var(--bv-border);
+  border-radius: var(--bv-radius-sm);
+}
+
+.bv-bind-row {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.bv-bind-row:hover,
+.bv-bind-row[aria-selected='true'] {
+  background: var(--bv-highlight);
+}
+
+.bv-bind-detail,
+.bv-bind-problem {
+  font-size: 11px;
+  color: var(--bv-muted, inherit);
+}
+
+.bv-bind-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Every button: rest, hover, on, disabled. The only place a button's hover and
+   on colours are set. The tab bar and the tree keep their own rules. */
+:is(.bv-segment, .bv-button, .bv-action, .bv-branch-rename):hover:not(:disabled) {
+  background-color: var(--bv-btn-surface-hover);
+}
+
+:is(
+    button[aria-pressed='true']:not(.bv-tree-btn),
+    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-tree-off)
+  ):not(:disabled) {
+  background-color: var(--bv-btn-on);
+  color: var(--bv-btn-on-text);
+  box-shadow: none;
+}
+
+:is(.bv-button, .bv-action):is([aria-pressed='true'], [aria-expanded='true']):not(:disabled) {
+  border-color: transparent;
+}
+
+:is(
+    button[aria-pressed='true']:not(.bv-tree-btn),
+    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-tree-off)
+  ):not(:disabled):hover {
+  background-color: var(--bv-btn-on-hover);
+}
+
+:is(.bv-segment, .bv-button, .bv-action, .bv-branch-rename):disabled {
+  background-color: var(--bv-btn-surface);
+  color: var(--bv-btn-text);
+  opacity: 0.45;
+  cursor: default;
 }

@@ -25,8 +25,10 @@
     "src/*",
     "src/navigation/*",
     "src/recording/*",
+    "src/shared/*",
     "src/recording/metadata-policy.json",
     "src/viewer/tokens.ts",
-    "src/viewer/about.ts"
+    "src/viewer/about.ts",
+    "src/viewer/testids.ts"
   ]
 }

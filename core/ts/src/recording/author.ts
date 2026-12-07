@@ -1,11 +1,5 @@
-import type {
-  AuthorMark,
-  AuthorSignal,
-  AuthorSignals,
-  Clock,
-  Disposer,
-  Scheduler
-} from './types';
+import type { AuthorMark, AuthorSignal, AuthorSignals, Clock, Disposer } from './types';
+import type { Scheduler } from '../shared/schedule';
 
 export interface AuthorOptions {
   signals: AuthorSignals;

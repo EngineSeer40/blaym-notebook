@@ -26,3 +26,21 @@ First release.
 - Optional Go kernel recorder on Linux, installed with `blaym-jupyter[go-kernel]`.
 - The history view and the Extension Manager entry show the Blaym version and the Go kernel status.
 - For development, `scripts/dev-lab.sh [FOLDER]` starts JupyterLab on a folder of your choice.
+
+## 0.1.0a4
+
+- A notebook keeps its history when it is renamed in JupyterLab, opened from another start folder, or moved outside Jupyter (its old file gone). A copy starts its own history.
+- When Blaym cannot tell which history a notebook belongs to, the history view's toolbar shows a **History** section with **Bind records**: bind to a history, duplicate it, or start fresh, each confirmed.
+- Only one tab records a notebook. Another tab shows "recording in another tab" and takes over when the first tab closes. The "record here" button is removed.
+- Closing a notebook's tab releases it at once, so reopening it records straight away.
+- Switching branches from the history window asks about unsaved changes in that window.
+- Reloading an older notebook (before nbformat 4.5) no longer shows every cell as replaced.
+- After a page reload, the history view opens on the notebook's own branch (it used to show the first branch, and offered to switch to the branch already in use).
+- The history view's conversation placeholder now says "coming in 0.1.0".
+- Buttons in the history view have a new look: bright text on a raised surface, a hover state, a tinted "on" state, and a tooltip on every button.
+- The history opened in a separate browser window now uses JupyterLab's theme colours, as the panel does.
+
+Known issues:
+- If a notebook's file is moved outside Jupyter while its tab is open, the moved notebook may show "recording in another tab" until the page is reloaded.
+- Plotly outputs are stored without the PNG copy JupyterLab adds in the page; history still draws the chart.
+- Right after a change made outside Jupyter, the history briefly shows the page's older version.

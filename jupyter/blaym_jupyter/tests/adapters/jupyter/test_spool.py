@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from blaym_jupyter.adapters.jupyter.binding import KernelBindings
+from blaym_jupyter.adapters.jupyter.kernel_binding import KernelBindings
 from blaym_jupyter.adapters.jupyter.kernels import ExecuteRequest, KernelAdapter
 
 

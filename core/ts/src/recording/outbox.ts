@@ -6,7 +6,8 @@ import type {
 } from 'blaym-notebook-types';
 import { TransportError } from './transport';
 import type { Transport } from './transport';
-import type { Cancel, Clock, Scheduler } from './types';
+import type { Clock } from './types';
+import type { Cancel, Scheduler } from '../shared/schedule';
 
 export type OutboxReport =
   | {

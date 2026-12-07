@@ -13,8 +13,6 @@ export interface Described {
   key: string;
   label: string;
   tooltip: string;
-  /** Recording is held by another tab or editor and this tab can take it. */
-  recordHere?: boolean;
   /** The same line without the action words (the viewer shows its own button). */
   line?: string;
 }
@@ -49,21 +47,18 @@ export function describeState(state: ObserverState): Described {
       if (state.reason === 'other_tab') {
         return {
           key: 'other-tab',
-          label:
-            'Blaym: recording in another tab of this browser · record here',
+          label: 'Blaym: recording in another tab of this browser',
           tooltip:
-            'Recording stays with the other tab until it closes. Click to record in this tab instead.',
-          recordHere: true,
+            'Recording stays with the other tab until it closes. This tab takes over when it does.',
           line: 'Blaym: recording in another tab of this browser'
         };
       }
       if (state.reason === 'other_recorder') {
         return {
           key: 'other-recorder',
-          label: 'Blaym: recording in another tab or window · record here',
+          label: 'Blaym: recording in another tab or window',
           tooltip:
             'Recording stays with the other tab until it closes, or about a minute after it stops answering.',
-          recordHere: true,
           line: 'Blaym: recording in another tab or window'
         };
       }

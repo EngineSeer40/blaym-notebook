@@ -17,11 +17,11 @@ connection (ADR 0003, S1):
 
 Threads and tasks: none of our own besides, per kernel, one asyncio task pumping its IOPub client
 and one asyncio task (the "lane") that applies items in order. Everything arrives in the event loop
-and is put on the kernel's queue in order; the lane task resolves the binding (async, session
+and is put on the kernel's queue in order; the lane task resolves the kernel binding (async, session
 manager) and then runs the recorder calls of a whole batch in one executor call, so the loop never
 waits for a service read. The recorder, sink and scheduler own the only real threads.
 
-Only the kernels of registered notebooks with recording on are recorded (`binding.py`, bound lazily
+Only the kernels of registered notebooks with recording on are recorded (`kernel_binding.py`, bound lazily
 at the first run request). A restart opens a gap (source `kernel`, reason `kernel_restart`) that
 closes when the first message of the kernel is seen again, or when the kernel goes away (ADR 0005).
 """
@@ -49,7 +49,7 @@ from blaym_notebook.recording.runs import approx_size
 from blaym_notebook.recording.spool import SpoolReader, SpoolRecord
 from blaym_notebook.recording.sink import PendingWrite
 
-from .binding import KernelBindings
+from .kernel_binding import KernelBindings
 
 log = logging.getLogger("blaym_jupyter.kernels")
 
