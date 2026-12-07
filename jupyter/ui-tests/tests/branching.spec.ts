@@ -24,6 +24,7 @@ import {
   cmd,
   continueHere,
   fileNow,
+  fileText,
   fire,
   get,
   openHistory,
@@ -322,6 +323,14 @@ test('branching session', async ({
   await showNb(page, NB);
   await cmd(page, 'docmanager:save');
   const beforeSelect = await codes();
+  const kernelOf = async (): Promise<string> =>
+    JSON.stringify(
+      (await (await request.get('/api/sessions')).json())
+        .filter((x: Any) => x.path === NB)
+        .map((x: Any) => x.kernel?.id)
+    );
+  const fileBefore3 = await fileText(request, NB);
+  const kernelBefore3 = await kernelOf();
   await showPanel(page);
   await selectBranch(page, request, eid, rootId);
   await lightIs(
@@ -331,6 +340,12 @@ test('branching session', async ({
   await showNb(page, NB);
   if (JSON.stringify(await codes()) !== JSON.stringify(beforeSelect)) {
     diffs.push('[B3] selecting main changed the notebook');
+  }
+  if ((await fileText(request, NB)) !== fileBefore3) {
+    diffs.push('[B3] looking back changed the notebook file');
+  }
+  if ((await kernelOf()) !== kernelBefore3) {
+    diffs.push('[B3] looking back changed the kernel');
   }
   await showPanel(page);
   await panelFrame(page).getByTestId(TEST_IDS.branchSwitch).click();
@@ -472,6 +487,43 @@ test('branching session', async ({
   const mainAfter = await restartsOn(request, eid, rootId);
   if (mainAfter !== mainBase) {
     diffs.push(`[B7] main's restarts went from ${mainBase} to ${mainAfter}`);
+  }
+
+  // B4b: branch again from the same moment: the second branch has none of try's edits, try is unchanged
+  console.log('STEP B4b');
+  const tryTipBefore = JSON.stringify(
+    (await stateOn(request, eid, tryId)).notebook.cells.map((c: Any) => c.code)
+  );
+  await showPanel(page);
+  await selectBranch(page, request, eid, rootId);
+  await panelFrame(page).getByTestId(TEST_IDS.tabTree).click();
+  await stepTo(page, sImage.tick);
+  await continueHere(page, 'second');
+  await showNb(page, NB);
+  await expect.poll(() => branchNamed('second'), { timeout: 20000 }).toBeDefined();
+  const secondId = (await branchNamed('second'))!;
+  await setSource(page, 3, 'z = "second_only"');
+  await cmd(page, 'docmanager:save');
+  await expect
+    .poll(
+      async () =>
+        (await stateOn(request, eid, secondId)).notebook.cells
+          .map((c: Any) => c.code)
+          .join('\n'),
+      { timeout: 20000 }
+    )
+    .toContain('second_only');
+  const secondCode = (await stateOn(request, eid, secondId)).notebook.cells
+    .map((c: Any) => c.code)
+    .join('\n');
+  if (secondCode.includes('zebra_try')) {
+    diffs.push("[B4b] try's edit is on the second branch");
+  }
+  const tryTipAfter = JSON.stringify(
+    (await stateOn(request, eid, tryId)).notebook.cells.map((c: Any) => c.code)
+  );
+  if (tryTipAfter !== tryTipBefore || tryTipAfter.includes('second_only')) {
+    diffs.push('[B4b] the first branch changed: ' + tryTipAfter);
   }
 
   // B8: the window placement: the History button opens a separate window that loads and steps

@@ -83,7 +83,7 @@ def write(path, notebook, indent=None):
 @pytest.fixture
 def rig(tmp_path):
     ids = Ids()
-    rec = {"version": RECORD_VERSION, "notebookId": "nb1", "recording": True, "path": "a.ipynb",
+    rec = {"version": RECORD_VERSION, "notebookId": "nb1", "recording": True, "path": "a.ipynb", "root": "",
            "previousPaths": [], "pathMissing": False, "cellIdsStable": True,
            "fingerprint": {"nbformat": 4, "sourceHash": "x"}, "lastWrittenHash": None, "createdMs": 1, "cleanClose": True}
     registry = Registry(Store(rec), Clock(), ids, path_exists=lambda p: (tmp_path / p).exists())

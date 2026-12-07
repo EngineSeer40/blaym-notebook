@@ -307,6 +307,7 @@ body {
 }
 
 .bv-card {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -1760,4 +1761,65 @@ body {
 
 .bv-book-head .bv-label {
   font-size: 11px;
+}
+
+/* "Bind history": the popup over the card */
+.bv-bind-slot:empty {
+  display: none;
+}
+
+.bv-bind-popup {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.bv-bind-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, 90%);
+  max-height: 80%;
+  padding: 12px;
+  border: 1px solid var(--bv-border);
+  border-radius: var(--bv-radius-sm);
+  background: var(--bv-card);
+}
+
+.bv-bind-title {
+  font-weight: 600;
+}
+
+.bv-bind-list {
+  overflow-y: auto;
+  border: 1px solid var(--bv-border);
+  border-radius: var(--bv-radius-sm);
+}
+
+.bv-bind-row {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.bv-bind-row:hover,
+.bv-bind-row[aria-selected='true'] {
+  background: var(--bv-highlight);
+}
+
+.bv-bind-detail,
+.bv-bind-problem {
+  font-size: 11px;
+  color: var(--bv-muted, inherit);
+}
+
+.bv-bind-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

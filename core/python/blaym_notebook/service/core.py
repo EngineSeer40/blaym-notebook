@@ -38,6 +38,7 @@ Rules in one place:
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import uuid
 from typing import Any, Callable, Mapping
@@ -92,7 +93,7 @@ from blaym_notebook_types import (
     StoreLimits,
 )
 
-from blaym_notebook.service.bundle import BundleError, blob_hashes, load_bundle, parse_events, rewrite_ids, tip_hashes
+from blaym_notebook.service.bundle import BundleError, write_bundle, blob_hashes, load_bundle, parse_events, rewrite_ids, tip_hashes
 from blaym_notebook.history import build_outline
 from blaym_notebook.history.apply import Failure, step
 from blaym_notebook.ports.auth import Authorizer
@@ -109,6 +110,7 @@ from blaym_notebook.ports.events import (
 )
 from blaym_notebook.privacy.redact import redact, redact_event
 
+from . import export
 from .auth import Unauthorized
 from .blobrefs import is_inline, items_of
 from .hydrate import HydratedRebuilder
@@ -332,6 +334,11 @@ class Service:
             if exp.outline_cache is None or exp.outline_cache[0] < len(committed):
                 exp.outline_cache = (len(committed), result)
         return result
+
+    def event_count(self, credential: Any, exploration_id: str) -> int:
+        """How many events a history holds, from one query; the history is not loaded."""
+        self._require(credential)
+        return self._events.tip_tick(exploration_id)
 
     def outline(self, credential: Any, request: OutlineRequest) -> HistoryOutline | None:
         self._require(credential)
@@ -889,6 +896,18 @@ class Service:
             status="refused", holderEditor=holder, detail=f"{holder} is recording this notebook now"))
 
     # -- importing a bundled history ------------------------------------------------
+
+    def duplicate_history(self, credential: Any, source_id: str, new_id: str) -> None:
+        """Copy a history under a new id through the bundle path. Raises `BundleError` (a run still
+        running, an open gap) as is, and `ImportFailed` as `import_history` does."""
+        self._require(credential)
+        with tempfile.TemporaryDirectory() as folder:
+            write_bundle(folder, self._events, self._blobs, source_id)
+            self.import_history(credential, folder, new_id)
+
+    def notebook_at(self, credential: Any, exploration_id: str, branch_id: str, tick: int) -> dict:
+        """The notebook of a branch at a tick as an nbformat document (`export.notebook_at`)."""
+        return export.notebook_at(self, credential, exploration_id, branch_id, tick)
 
     def import_history(self, credential: Any, bundle_dir: Any, exploration_id: str) -> None:
         """Write a bundled history (`blaym_notebook.service.bundle`) under a new exploration id. Every event

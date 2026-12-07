@@ -250,3 +250,50 @@ describe('RecorderSession.adoptBaseline', () => {
     session.close();
   });
 });
+
+describe('RecorderSession: a reload with unstable ids', () => {
+  test('the resync snapshot carries the recorded Blaym ids and the aliases are re-registered', async () => {
+    const nb = new FakeNotebook();
+    nb.cellIdsStable = false;
+    const time = new FakeTime();
+    const transport = new FakeTransport() as FakeTransport & { tip: any };
+    transport.tip = () =>
+      Promise.resolve([
+        { cellId: 'T1', type: 'code', code: 'x = 1' },
+        { cellId: 'T2', type: 'code', code: 'y = 2' }
+      ]);
+    const session = new RecorderSession(nb, {
+      transport,
+      clock: time,
+      scheduler: time,
+      ids: new SeqIds('s'),
+      policy: POLICY,
+      editor: 'jupyterlab',
+      path: () => 'a.ipynb'
+    });
+    nb.list = [
+      { id: 'e1', type: 'code', source: 'x = 1', metadata: {}, outputs: [] },
+      { id: 'e2', type: 'code', source: 'y = 2', metadata: {}, outputs: [] }
+    ];
+    session.resetIdentity();
+    session.setFingerprint({ nbformat: '4.4', sourceHash: 'h' } as any);
+    await session.register();
+    await session.start('nb1');
+    time.advance(1000);
+    await settle();
+    const registers = transport.registers;
+    const sent = transport.requests.length;
+    nb.reload(); // the revert: same model, same code, new editor ids
+    session.process();
+    await settle();
+    time.advance(6000);
+    await settle();
+    expect(transport.registers).toBeGreaterThan(registers);
+    const snap = transport.requests
+      .slice(sent)
+      .reduce((all: any[], r) => all.concat(r.events), [])
+      .find((e: any) => e.type === 'notebook_snapshot');
+    expect(snap.payload.cells.map((c: any) => c.cellId)).toEqual(['T1', 'T2']);
+    session.close();
+  });
+});

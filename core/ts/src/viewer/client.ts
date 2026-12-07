@@ -4,6 +4,8 @@
  * or host (messages to the embedding host). No token is held here.
  */
 import type {
+  BindHistoryRequest,
+  BindHistoryResponse,
   CreateBranchRequest,
   CreateBranchResponse,
   EventsBetweenRequest,
@@ -13,6 +15,8 @@ import type {
   GetBlobRequest,
   HistoryAdvanced,
   HistoryOutline,
+  ListHistoryCandidatesRequest,
+  ListHistoryCandidatesResponse,
   OutlineRequest,
   RebuildResult,
   RenameBranchRequest,
@@ -21,6 +25,8 @@ import type {
   SearchResponse,
   SetActiveBranchRequest,
   SetActiveBranchResponse,
+  StartFreshRequest,
+  StartFreshResponse,
   StateAtRequest,
   TimelineIndexRequest,
   TimelineIndexResponse
@@ -63,6 +69,13 @@ export interface Client {
     req: SetActiveBranchRequest
   ): Promise<SetActiveBranchResponse>;
   renameBranch(req: RenameBranchRequest): Promise<RenameBranchResponse>;
+  /** The histories that could be this notebook's (for "Bind history"). */
+  candidates(
+    req: ListHistoryCandidatesRequest
+  ): Promise<ListHistoryCandidatesResponse>;
+  /** A refusal is an answer (`status: 'refused'`), not a thrown error. */
+  bindHistory(req: BindHistoryRequest): Promise<BindHistoryResponse>;
+  startFresh(req: StartFreshRequest): Promise<StartFreshResponse>;
   /** Follow new history. Returns `stop`. */
   stream(
     explorationId: string,
@@ -310,6 +323,12 @@ export function createClient(o: ClientOptions): Client {
     renameBranch: get<RenameBranchRequest, RenameBranchResponse>(
       'rename_branch'
     ),
+    candidates: get<
+      ListHistoryCandidatesRequest,
+      ListHistoryCandidatesResponse
+    >('list_history_candidates'),
+    bindHistory: get<BindHistoryRequest, BindHistoryResponse>('bind_history'),
+    startFresh: get<StartFreshRequest, StartFreshResponse>('start_fresh'),
     stream
   };
 }

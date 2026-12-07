@@ -150,9 +150,7 @@ export class NotebookPresenter {
       this.noticed.add(n.code);
       this.notifier.notify(
         'info',
-        n.code === 'moved'
-          ? 'This notebook looks like it was moved. Its history continues.'
-          : 'This notebook looks like a copy. It starts its own history.'
+        'This notebook looks like a copy. It starts its own history.'
       );
     }
   }

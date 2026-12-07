@@ -20,10 +20,11 @@ from blaym_notebook_types import (
     OpenGap,
 )
 
-from .identity import fingerprint_dict, match_record
+from .identity import CONFIDENT_SHARE, cell_ids_stable, cell_share, fingerprint_dict, match_record, notebook_fingerprint
+from .outside import NotebookParseError, content_hash, parse_notebook
 from .ports import Clock, Ids, RegistryStore, StateProbe
 
-RECORD_VERSION = 1
+RECORD_VERSION = 2
 DEFAULT_ALIVE_WINDOW_MS = 90_000
 
 _REQUIRED = ("notebookId", "recording", "createdMs", "fingerprint")
@@ -47,17 +48,23 @@ class Registry:
         probe: Optional[StateProbe] = None,
         alive_window_ms: int = DEFAULT_ALIVE_WINDOW_MS,
         path_exists: Callable[[str], bool] = os.path.exists,
+        root: str = "",
+        abs_exists: Callable[[str], bool] = os.path.exists,
     ):
         self._store = store
         self._clock = clock
         self._ids = ids
         self._probe = probe
         self._window = alive_window_ms
-        self._path_exists = path_exists
+        self._path_exists = path_exists  # a path relative to `root`
+        self._root = root  # the folder relative paths are against
+        self._abs_exists = abs_exists
         self._lock = threading.RLock()
         self._live: dict[str, _Live] = {}
         self._was_clean: dict[str, bool] = {}
-        self._startup_unclean: dict[str, bool] = {}
+        # the reason of the gap to write after the next accepted snapshot: `unknown` (unclean
+        # start-up) or `rebound` (the file's history was changed by a bind)
+        self._pending_gap: dict[str, str] = {}
         # counted notes about record files that are left alone
         self.counters = {"future_version": 0, "malformed": 0, "unreadable": 0}
         self._records: dict[str, dict[str, Any]] = {}
@@ -76,13 +83,17 @@ class Registry:
         with self._lock:
             now = self._clock.now_ms()
             rec, notices = self._identify(reg, now)
+            rec["lastActiveMs"] = now  # in memory; saved with the next save that happens anyway, or at close
             nb = rec["notebookId"]
             self._was_clean[nb] = bool(rec.get("cleanClose", True))
             prior = self._live.get(nb)
             if not (prior and any(now - ts <= self._window for ts in prior.seen.values())):
                 # nobody else is here: whether the last session ended cleanly is known only now,
                 # before this register marks the record open
-                self._startup_unclean[nb] = not rec.get("cleanClose", True)
+                if not rec.get("cleanClose", True):
+                    self._pending_gap.setdefault(nb, "unknown")
+                elif self._pending_gap.get(nb) == "unknown":
+                    del self._pending_gap[nb]
             if reg.collaboration:
                 return self._status(rec, reg.instanceId, active=False,
                                     reason="collaboration_not_supported", notices=notices,
@@ -106,8 +117,9 @@ class Registry:
             return self._status(rec, reg.instanceId, active=active, notices=notices)
 
     def _identify(self, reg: NotebookRegistration, now: int) -> tuple[dict[str, Any], list[str]]:
+        """(the record, notices)."""
         fp = fingerprint_dict(reg.fingerprint)
-        for rec in self._records.values():
+        for rec in self._here():
             if rec.get("path") == reg.path:
                 if rec.get("pathMissing") or rec["fingerprint"] != fp or rec.get("cellIdsStable") != reg.cellIdsStable:
                     rec["pathMissing"] = False
@@ -115,29 +127,30 @@ class Registry:
                     rec["cellIdsStable"] = reg.cellIdsStable
                     self._save(rec)
                 return rec, []
+        here_file = self._abs(self._root, reg.path)
+        for rec in self._records.values():  # the same file, seen from another root
+            if rec.get("root") not in (None, self._root) and rec.get("path") \
+                    and self._abs(rec["root"], rec["path"]) == here_file:
+                self._rehome(rec, reg.path)
+                rec["pathMissing"] = False
+                rec["fingerprint"] = fp
+                rec["cellIdsStable"] = reg.cellIdsStable
+                self._save(rec)
+                return rec, []
         renamed = self._renamed_from(reg.path)
         if renamed is not None:  # an open page that has not learned the new path yet
             return renamed, []
-        found = match_record(reg.cellIdsStable, fp, self._records.values(), self._path_exists)
+        found = match_record(reg.cellIdsStable, fp, self._records.values(), self._gone)
+        notices: list[str] = []
         if found is not None:
-            old = found.get("path")
-            if not old or not self._path_exists(old):
-                if old:
-                    found.setdefault("previousPaths", []).append(old)
-                found["path"] = reg.path
-                found["pathMissing"] = False
-                found["fingerprint"] = fp
-                found["cellIdsStable"] = reg.cellIdsStable
-                self._save(found)
-                return found, ["moved"]
-            notices = ["copied"]
-        else:
-            notices = []
+            if not self._gone(found):
+                notices = ["copied"]
         rec = {
             "version": RECORD_VERSION,
             "notebookId": self._ids.new(),
             "recording": False,
             "path": reg.path,
+            "root": self._root,
             "previousPaths": [],
             "pathMissing": False,
             "cellIdsStable": reg.cellIdsStable,
@@ -153,26 +166,128 @@ class Registry:
     def new_id(self) -> str:
         return self._ids.new()
 
-    def adopt(self, path: str, notebook_id: str, cell_ids_stable: bool, fingerprint: dict[str, Any],
-              last_written_hash: str) -> None:
-        """Record a notebook that Blaym itself placed (the demo) as recording and cleanly closed,
+    def adopt(self, path: str, notebook_id: str, nb: dict[str, Any], last_written_hash: str) -> None:
+        """Record a notebook that Blaym itself placed (the demo) as cleanly closed and not recording,
         with the hash of the file as copied, so the watcher sees no outside change. A record that
         still has the path (its file is gone) gives it up as in `note_rename`, keeping its history."""
         with self._lock:
-            for other in self._records.values():
+            for other in self._here():
                 if other.get("path") == path:
                     other["path"] = None
                     other["pathMissing"] = True
                     other.setdefault("previousPaths", []).append(path)
                     self._save(other)
             rec = {
-                "version": RECORD_VERSION, "notebookId": notebook_id, "recording": True, "path": path,
-                "previousPaths": [], "pathMissing": False, "cellIdsStable": cell_ids_stable,
-                "fingerprint": fingerprint, "lastWrittenHash": last_written_hash,
+                "version": RECORD_VERSION, "notebookId": notebook_id, "recording": False, "path": path,
+                "root": self._root, "previousPaths": [], "pathMissing": False, "cellIdsStable": cell_ids_stable(nb),
+                "fingerprint": notebook_fingerprint(nb), "lastWrittenHash": last_written_hash,
                 "createdMs": self._clock.now_ms(), "cleanClose": True,
             }
             self._records[notebook_id] = rec
             self._save(rec)
+
+    # ---- binding a file to a history ----------------------------------------------------
+
+    @property
+    def root(self) -> str:
+        return self._root
+
+    def has(self, history_id: str) -> bool:
+        with self._lock:
+            return history_id in self._records
+
+    def held(self, history_id: str) -> bool:
+        """Whether the history holds a path whose file exists."""
+        with self._lock:
+            rec = self._records.get(history_id)
+            return bool(rec and rec.get("path") and not self._gone(rec))
+
+    def bind(self, notebook_id: str, history_id: str) -> bool:
+        """Bind the file of record `notebook_id` to the history `history_id`: the target takes the
+        file's root and path and the file's record detaches (kept, with its history). Returns
+        whether a `rebound` gap is now pending, which is when the file's content differs from the
+        target's last written one. Raises KeyError for an unknown id."""
+        with self._lock:
+            mine, target = self._records[notebook_id], self._records[history_id]
+            path = mine["path"]
+            file_hash = self._file_hash(path)
+            self._detach(mine)
+            if target.get("path") and target["path"] != path:
+                target.setdefault("previousPaths", []).append(target["path"])
+            target.update(path=path, root=self._root, pathMissing=False, version=RECORD_VERSION,
+                          fingerprint=mine["fingerprint"], cellIdsStable=mine.get("cellIdsStable"),
+                          recording=mine["recording"])
+            rebound = file_hash is not None and file_hash != target.get("lastWrittenHash")
+            if rebound:
+                target["lastWrittenHash"] = file_hash
+                self._pending_gap[history_id] = "rebound"
+            self._save(target)
+            return rebound
+
+    def place(self, history_id: str, path: str, nb: dict[str, Any], written_hash: str) -> None:
+        """Give the history's record a file Blaym has just written at `path` under the current root
+        (an old path goes to `previousPaths`; a record that still has `path` gives it up as in `adopt`)."""
+        with self._lock:
+            for other in self._here():
+                if other.get("path") == path and other["notebookId"] != history_id:
+                    self._detach(other)
+            rec = self._records[history_id]
+            if rec.get("path") and rec["path"] != path:
+                rec.setdefault("previousPaths", []).append(rec["path"])
+            rec.update(path=path, root=self._root, pathMissing=False, version=RECORD_VERSION,
+                       fingerprint=notebook_fingerprint(nb), cellIdsStable=cell_ids_stable(nb),
+                       lastWrittenHash=written_hash)
+            self._save(rec)
+
+    def start_fresh(self, notebook_id: str) -> str:
+        """Detach the file from its record and give it a new one (recording off) at the same root
+        and path. Returns the new id."""
+        with self._lock:
+            old = self._records[notebook_id]
+            now = self._clock.now_ms()
+            rec = {
+                "version": RECORD_VERSION, "notebookId": self._ids.new(), "recording": False,
+                "path": old["path"], "root": self._root, "previousPaths": [], "pathMissing": False,
+                "cellIdsStable": old.get("cellIdsStable"), "fingerprint": old["fingerprint"],
+                "lastWrittenHash": None, "createdMs": now, "lastActiveMs": now, "cleanClose": True,
+            }
+            self._detach(old)
+            self._records[rec["notebookId"]] = rec
+            self._save(rec)
+            return rec["notebookId"]
+
+    def add_duplicate(self, new_id: str, source_id: str) -> None:
+        """A record for an imported copy of history `source_id`: no path, recording off."""
+        with self._lock:
+            src = self._records[source_id]
+            now = self._clock.now_ms()
+            rec = {
+                "version": RECORD_VERSION, "notebookId": new_id, "recording": False, "path": None,
+                "root": self._root, "previousPaths": [], "pathMissing": True,
+                "cellIdsStable": src.get("cellIdsStable"), "fingerprint": src["fingerprint"],
+                "lastWrittenHash": None, "createdMs": now, "cleanClose": True,
+                "duplicatedFrom": {"notebookId": source_id, "path": self._last_path(src), "atMs": now},
+            }
+            self._records[new_id] = rec
+            self._save(rec)
+
+    def _detach(self, rec: dict[str, Any]) -> None:
+        """The record gives up its path (kept in `previousPaths`) and its page is told to register again."""
+        if rec.get("path"):
+            rec.setdefault("previousPaths", []).append(rec["path"])
+        rec["path"] = None
+        rec["pathMissing"] = True
+        self._live.pop(rec["notebookId"], None)
+        self._pending_gap.pop(rec["notebookId"], None)
+        self._save(rec)
+
+    def _file_hash(self, path: str) -> Optional[str]:
+        """The content hash of the file at `path` under the root; None when it cannot be read."""
+        try:
+            with open(os.path.join(self._root, path), "rb") as f:
+                return content_hash(parse_notebook(f.read()))
+        except (OSError, NotebookParseError):
+            return None
 
     # ---- the active instance ----------------------------------------------------------
 
@@ -218,7 +333,7 @@ class Registry:
             live.resync.discard(instance_id)
             if live.holder == instance_id:
                 live.holder = None
-            if not live.seen and not rec.get("cleanClose"):
+            if not live.seen:
                 rec["cleanClose"] = True
                 self._save(rec)
 
@@ -254,14 +369,23 @@ class Registry:
             now = self._clock.now_ms()
             return bool(live) and any(now - ts <= self._window for ts in live.seen.values())
 
+    def pending_gap(self, notebook_id: str) -> Optional[str]:
+        """The reason of the gap still to write after the next accepted snapshot, if any:
+        `unknown` once per session start when the previous session did not close cleanly, `rebound`
+        after a bind that changed the file's content."""
+        with self._lock:
+            return self._pending_gap.get(notebook_id)
+
+    def gap_written(self, notebook_id: str) -> None:
+        with self._lock:
+            self._pending_gap.pop(notebook_id, None)
+
     def startup_unclean(self, notebook_id: str) -> bool:
         """True once per session start when the previous session did not close cleanly."""
-        with self._lock:
-            return self._startup_unclean.get(notebook_id, False)
+        return self.pending_gap(notebook_id) == "unknown"
 
     def startup_gap_written(self, notebook_id: str) -> None:
-        with self._lock:
-            self._startup_unclean[notebook_id] = False
+        self.gap_written(notebook_id)
 
     def was_clean_close(self, notebook_id: str) -> bool:
         """Whether the notebook's last session ended cleanly, as seen at its latest register."""
@@ -275,7 +399,7 @@ class Registry:
 
     def notebook_id_for_path(self, path: str) -> Optional[str]:
         with self._lock:
-            for rec in self._records.values():
+            for rec in self._here():
                 if rec.get("path") == path:
                     return rec["notebookId"]
             renamed = self._renamed_from(path)
@@ -286,7 +410,7 @@ class Registry:
         late, and their old path must not start a second history."""
         if self._path_exists(path):
             return None
-        return next((r for r in self._records.values()
+        return next((r for r in self._here()
                      if r.get("path") and (r.get("previousPaths") or [None])[-1] == path), None)
 
     # ---- file events ------------------------------------------------------------------
@@ -295,12 +419,12 @@ class Registry:
         """(notebook id, path, hash of the last content known to be in the file) of every
         recorded notebook whose file is there. Read by the file watcher."""
         with self._lock:
-            return [(r["notebookId"], r["path"], r.get("lastWrittenHash")) for r in self._records.values()
+            return [(r["notebookId"], r["path"], r.get("lastWrittenHash")) for r in self._here()
                     if r.get("recording") and r.get("path") and not r.get("pathMissing")]
 
     def note_save(self, path: str, content_hash: str) -> None:
         with self._lock:
-            for rec in self._records.values():
+            for rec in self._here():
                 if rec.get("path") == path and rec.get("lastWrittenHash") != content_hash:
                     rec["lastWrittenHash"] = content_hash
                     self._save(rec)
@@ -310,13 +434,13 @@ class Registry:
         (notebook id, old path, new path) for each."""
         with self._lock:
             moves = []
-            for rec in self._records.values():
+            for rec in self._here():
                 path = rec.get("path")
                 if path and (path == old or path.startswith(old + "/")):
                     moves.append((rec, path, new + path[len(old):]))
             movers = [m[0]["notebookId"] for m in moves]
             for mover, before, after in moves:
-                for other in self._records.values():
+                for other in self._here():
                     if other["notebookId"] not in movers and other.get("path") == after:  # overwritten
                         other["path"] = None
                         other["pathMissing"] = True
@@ -335,6 +459,13 @@ class Registry:
             missing: list[str] = []
             for rec in self._records.values():
                 path = rec.get("path")
+                if rec.get("root") != self._root:
+                    # not seen from here: found under this root it is re-homed; else left alone
+                    here_path = self._under_root(rec, paths_exist) if path else None
+                    if here_path is None:
+                        continue
+                    self._rehome(rec, here_path)
+                    path = here_path
                 gone = not path or not paths_exist(path)
                 if gone:
                     missing.append(rec["notebookId"])
@@ -344,6 +475,63 @@ class Registry:
             return missing
 
     # ---- helpers ----------------------------------------------------------------------
+
+    def _here(self) -> list[dict[str, Any]]:
+        """The records whose paths are relative to the current root."""
+        return [r for r in self._records.values() if r.get("root") == self._root]
+
+    @staticmethod
+    def _abs(root: str, path: str) -> str:
+        return os.path.normpath(os.path.join(root, path))
+
+    def _gone(self, rec: dict[str, Any]) -> bool:
+        """Whether the record's file is missing under its own root. A record with no root yet is
+        never gone, so a content match against it is a copy, never a move."""
+        path, root = rec.get("path"), rec.get("root")
+        if not path:
+            return True
+        if root is None:
+            return False
+        if root == self._root:
+            return not self._path_exists(path)
+        return not self._abs_exists(self._abs(root, path))
+
+    @staticmethod
+    def _last_path(rec: dict[str, Any]) -> Optional[str]:
+        return rec.get("path") or (rec.get("previousPaths") or [None])[-1]
+
+    def candidates(self, notebook_id: str, include_all: bool) -> list[dict[str, Any]]:
+        """The other histories, here or elsewhere, that share at least `CONFIDENT_SHARE` of this notebook's cells (all with
+        `include_all`), best first. Raises KeyError for an unknown notebook."""
+        with self._lock:
+            me = self._records[notebook_id]
+            out = []
+            for rec in self._records.values():
+                share = cell_share(bool(me.get("cellIdsStable")), me["fingerprint"], rec)
+                if rec["notebookId"] == notebook_id or (share < CONFIDENT_SHARE and not include_all):
+                    continue
+                last = self._last_path(rec)
+                out.append({"notebookId": rec["notebookId"], "lastPath": last,
+                            "exists": bool(last) and not self._gone({**rec, "path": last}),
+                            "held": bool(rec.get("path")) and not self._gone(rec),
+                            "lastActiveMs": rec.get("lastActiveMs"), "sharedCells": share})
+            out.sort(key=lambda c: (c["sharedCells"], c["lastActiveMs"] or 0), reverse=True)
+            return out
+
+    def _under_root(self, rec: dict[str, Any], paths_exist: Callable[[str], bool]) -> Optional[str]:
+        """The path relative to the current root of a record's file, when it lies under it and exists."""
+        path, root = rec["path"], rec.get("root")
+        if root is None:  # not yet found anywhere: only a file at this path under this root counts
+            return path if paths_exist(path) else None
+        if not self._root:
+            return None
+        prefix = self._root.rstrip(os.sep) + os.sep
+        file = self._abs(root, path)
+        here = file[len(prefix):] if file.startswith(prefix) else None
+        return here if here and paths_exist(here) else None
+
+    def _rehome(self, rec: dict[str, Any], path: str) -> None:
+        rec["root"], rec["path"], rec["version"] = self._root, path, RECORD_VERSION
 
     def _save(self, rec: dict[str, Any]) -> None:
         self._store.save(rec)

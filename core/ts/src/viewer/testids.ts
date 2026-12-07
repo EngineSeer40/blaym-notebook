@@ -32,6 +32,17 @@ export const TEST_IDS = Object.freeze({
   /** The pencil button that renames the viewed branch. */
   branchRename: "bv-branch-rename",
   branchNameField: "bv-branch-name-field",
+  /** "Bind history" popup: the header button, the list, a row, and the buttons. */
+  bindButton: "bv-bind-button",
+  bindList: "bv-bind-list",
+  bindRow: "bv-bind-row",
+  bindStartFresh: "bv-bind-start-fresh",
+  bindBind: "bv-bind-bind",
+  bindYes: "bv-bind-yes",
+  bindNo: "bv-bind-no",
+  /** The "Unsaved changes" question of a branch switch, asked in the history window. */
+  unsavedCancel: "bv-unsaved-cancel",
+  unsavedSave: "bv-unsaved-save",
   /** The History button of the JupyterLab status bar. */
   historyButton: "blaym-history-button",
   /** The iframe of the history panel in JupyterLab. */

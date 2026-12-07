@@ -74,7 +74,7 @@ class VscodeHost:
         self.service = open_service(root, self.authorizer, clock=clock, recover=True)
         try:
             self.registry = Registry(FolderRegistryStore(root), clock, ids,
-                                     probe=ServiceProbe(self.service, credential))
+                                     probe=ServiceProbe(self.service, credential), root=os.sep)
             self.scheduler = ThreadScheduler()
             self.sink = OrderedSink(BoundIngestor(self.service, credential), clock,
                                     editor=EDITOR, instance_id=INSTANCE_ID)

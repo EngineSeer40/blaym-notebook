@@ -1,6 +1,6 @@
-import type { NotebookRegistration } from 'blaym-notebook-types';
-import { Heartbeat } from '../../recording';
-import { FakeTime, FakeTransport, settle, status } from './generate';
+import type { NotebookRegistration } from "blaym-notebook-types";
+import { Heartbeat } from "../../recording";
+import { FakeTime, FakeTransport, settle, status } from "./generate";
 
 function make(over: Partial<ConstructorParameters<typeof Heartbeat>[0]> = {}) {
   const time = new FakeTime();
@@ -11,22 +11,22 @@ function make(over: Partial<ConstructorParameters<typeof Heartbeat>[0]> = {}) {
   const hb = new Heartbeat({
     transport,
     scheduler: time,
-    notebookId: 'nb1',
-    instanceId: 'tab1',
+    notebookId: "nb1",
+    instanceId: "tab1",
     registration: () =>
       ({
-        path: 'a.ipynb',
-        instanceId: 'tab1',
-        editor: 'jupyterlab',
+        path: "a.ipynb",
+        instanceId: "tab1",
+        editor: "jupyterlab",
         cellIdsStable: true,
         cellAliases: {},
-        fingerprint: { nbformat: '4.5', sourceHash: 'h' }
+        fingerprint: { nbformat: "4.5", sourceHash: "h" },
       }) as NotebookRegistration,
-    onActive: a => log.push(`active:${a}`),
-    onResync: r => log.push(`resync:${r}`),
+    onActive: (a) => log.push(`active:${a}`),
+    onResync: (r) => log.push(`resync:${r}`),
     snapshotPending: () => pending,
-    closeGap: g => gaps.push(g.gapId),
-    ...over
+    closeGap: (g) => gaps.push(g.gapId),
+    ...over,
   });
   return {
     time,
@@ -34,7 +34,7 @@ function make(over: Partial<ConstructorParameters<typeof Heartbeat>[0]> = {}) {
     log,
     gaps,
     hb,
-    setPending: (v: boolean) => (pending = v)
+    setPending: (v: boolean) => (pending = v),
   };
 }
 /** Advance in 1 s steps so that each beat's answer settles before the next timer is set. */
@@ -45,8 +45,8 @@ const go = async (time: FakeTime, ms: number) => {
   }
 };
 
-describe('Heartbeat', () => {
-  test('registers, then asks for status at once and every 15 s', async () => {
+describe("Heartbeat", () => {
+  test("registers, then asks for status at once and every 15 s", async () => {
     const { hb, transport, time } = make();
     await hb.start();
     expect([transport.registers, transport.statuses]).toEqual([1, 1]);
@@ -58,20 +58,42 @@ describe('Heartbeat', () => {
     expect(transport.statuses).toBe(5);
   });
 
-  test('an inactive answer is reported once; becoming active resyncs', async () => {
+  test("an inactive answer is reported once; becoming active resyncs", async () => {
     const { hb, transport, log, time } = make();
     let active = false;
     transport.registerHandler = () => Promise.resolve(status({ active }));
     transport.statusHandler = () => Promise.resolve(status({ active }));
     await hb.start();
     await go(time, 15_000);
-    expect(log).toEqual(['active:false']);
+    expect(log).toEqual(["active:false"]);
     active = true;
     await go(time, 15_000);
     expect(log).toEqual([
-      'active:false',
-      'active:true',
-      'resync:became_active'
+      "active:false",
+      "active:true",
+      "resync:became_active",
     ]);
+  });
+
+  test("after a register answers with another notebookId, the heartbeat stops and reports it once", async () => {
+    const changed: string[] = [];
+    const { hb, transport, time } = make({
+      onNotebookChanged: (id) => changed.push(id),
+    });
+    const asked: string[] = [];
+    transport.status = ((nb: string) => {
+      asked.push(nb);
+      transport.statuses++;
+      return Promise.resolve(status({ needsRegister: true }));
+    }) as typeof transport.status;
+    let registers = 0;
+    transport.registerHandler = () =>
+      Promise.resolve(
+        status({ notebookId: ++registers === 1 ? "nb1" : "nbB" }),
+      );
+    await hb.start();
+    await go(time, 45_000);
+    expect(changed).toEqual(["nbB"]);
+    expect(asked).toEqual(["nb1"]);
   });
 });

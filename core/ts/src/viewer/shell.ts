@@ -31,6 +31,11 @@ export interface Shell {
   /** The version label before the logo (`null` hides it). */
   setAbout(label: AboutLabel | null): void;
   onRecordHere(fn: () => void): void;
+  /** The "Bind history" button: shown while other histories share this notebook's cells. */
+  setBind(shown: boolean): void;
+  onBind(fn: () => void): void;
+  /** The popup lives here, over the card. */
+  readonly bindSlot: HTMLElement;
   /** The switch line: a calm "switching…" while it runs, a problem to dismiss, the return point. All absent hides it. */
   setSwitch(line: SwitchLine | null): void;
   /** Shows one view of the side panel. */
@@ -148,6 +153,16 @@ export function createShell(root: HTMLElement): Shell {
   let recordClicked: () => void = () => undefined;
   recordHere.addEventListener('click', () => recordClicked());
   recorder.append(recorderText, recordHere);
+  const bindButton = document.createElement('button');
+  bindButton.type = 'button';
+  bindButton.className = 'bv-record-here';
+  bindButton.textContent = 'Bind history';
+  bindButton.title = 'Other histories share this notebook\'s cells';
+  bindButton.hidden = true;
+  bindButton.setAttribute('data-testid', TEST_IDS.bindButton);
+  let bindClicked: () => void = () => undefined;
+  bindButton.addEventListener('click', () => bindClicked());
+  const bindSlot = div('bv-bind-slot');
   const switchLine = div('bv-switch');
   switchLine.hidden = true;
   const find = document.createElement('input');
@@ -167,7 +182,7 @@ export function createShell(root: HTMLElement): Shell {
   });
   const about = div('bv-about');
   about.hidden = true;
-  header.append(name, status, recorder, about, logoMark());
+  header.append(name, bindButton, status, recorder, about, logoMark());
   const toolbar = div('bv-toolbar');
   const branches = div('bv-toolbar-branches');
   const grouping = div('bv-segmented');
@@ -257,7 +272,7 @@ export function createShell(root: HTMLElement): Shell {
   scroll.append(main);
   body.append(panel, scroll);
 
-  card.append(header, toolbar, switchBar, body);
+  card.append(header, toolbar, switchBar, body, bindSlot);
   const wrap = div('bv-shell');
   wrap.append(card);
   root.append(wrap);
@@ -289,6 +304,13 @@ export function createShell(root: HTMLElement): Shell {
     onRecordHere(fn) {
       recordClicked = fn;
     },
+    setBind(shown) {
+      bindButton.hidden = !shown;
+    },
+    onBind(fn) {
+      bindClicked = fn;
+    },
+    bindSlot,
     setSwitch(line) {
       switchLine.replaceChildren();
       switchLine.hidden = !line || (!line.busy && !line.problem);

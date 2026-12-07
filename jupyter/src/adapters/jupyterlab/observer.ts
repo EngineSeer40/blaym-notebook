@@ -127,6 +127,8 @@ export interface ObserverDeps {
   onState?: (state: ObserverState) => void;
   onReport?: (report: OutboxReport) => void;
   onStatus?: (status: NotebookStatus) => void;
+  /** The history was bound: the server now answers another notebook id; restart the recorder with it. */
+  onNotebookChanged?: (notebookId: string) => void;
 }
 
 function formatIsStable(nbformat: number, minor: number): boolean {
@@ -189,7 +191,8 @@ export class NotebookObserver {
         switching: deps.switching,
         onState: deps.onState,
         onReport: deps.onReport,
-        onStatus: deps.onStatus
+        onStatus: deps.onStatus,
+        onNotebookChanged: deps.onNotebookChanged
       }
     );
     this.instanceId = this.session.instanceId;

@@ -78,7 +78,9 @@ export const plugin: JupyterFrontEndPlugin<void> = {
     themeManager: IThemeManager | null,
     mainMenu: IMainMenu | null
   ) => {
-    addDemoCommand(app, palette, mainMenu);
+    /** Paths the demo command just created: their notebooks start recording (the record has none yet). */
+    const demoCreated = new Set<string>();
+    addDemoCommand(app, palette, mainMenu, path => demoCreated.add(path));
     let source: SettingsLike | undefined;
     try {
       source = (await registry?.load(plugin.id)) ?? undefined;
@@ -90,6 +92,8 @@ export const plugin: JupyterFrontEndPlugin<void> = {
     /** Notebooks that have a history (something recorded, or recording now). */
     const hasHistory = new Map<PanelLike, boolean>();
     const notebookIds = new Map<PanelLike, string>();
+    /** This tab's recorder id while it holds the notebook, for the bind routes. */
+    const instanceIds = new Map<PanelLike, string>();
     const current = (): PanelLike | null =>
       tracker.currentWidget as unknown as PanelLike | null;
     const recordHere = async (panel?: PanelLike | null): Promise<void> => {
@@ -159,7 +163,8 @@ export const plugin: JupyterFrontEndPlugin<void> = {
     const switchBranch = async (
       panel: HistoryPanel,
       path: string,
-      branchId: string
+      branchId: string,
+      askUnsaved?: () => Promise<boolean>
     ): Promise<SwitchResult> => {
       let p: SwitchPanel;
       try {
@@ -192,16 +197,18 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         flushTyping: () => observer?.flushTyping(),
         dirty: () => ctx.model.dirty,
         confirm: async () =>
-          (
-            await showDialog({
-              title: 'Unsaved changes',
-              body: 'This notebook has changes that are not saved. Save them and switch, or cancel and stay as you are.',
-              buttons: [
-                Dialog.cancelButton(),
-                Dialog.okButton({ label: 'Save and switch' })
-              ]
-            })
-          ).button.accept,
+          askUnsaved
+            ? askUnsaved()
+            : (
+                await showDialog({
+                  title: 'Unsaved changes',
+                  body: 'This notebook has changes that are not saved. Save them and switch, or cancel and stay as you are.',
+                  buttons: [
+                    Dialog.cancelButton(),
+                    Dialog.okButton({ label: 'Save and switch' })
+                  ]
+                })
+              ).button.accept,
         save: () => ctx.save(),
         fetchTarget: b => service.fetchTarget(b),
         setActive: b => service.setActive(b),
@@ -240,6 +247,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
           ? 'window'
           : 'panel',
       notebookId: p => notebookIds.get(p as unknown as PanelLike),
+      instanceId: p => instanceIds.get(p as unknown as PanelLike),
       recordHere: p => recordHere(p as unknown as PanelLike),
       switchBranch
     });
@@ -295,35 +303,62 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         history.recorderChanged(panel as unknown as HistoryPanel, d);
       });
       presenters.set(panel, presenter);
-      const observer = new NotebookObserver(panel, {
-        ...deps,
-        election: new WebLocksElection(),
-        switching: () => switching.has(panel),
-        onState: s => {
-          presenter.onState(s);
-          if (s.kind === 'starting' || decided) {
-            return;
+      const createObserver = (): NotebookObserver =>
+        new NotebookObserver(panel, {
+          ...deps,
+          election: new WebLocksElection(),
+          switching: () => switching.has(panel),
+          onState: s => {
+            presenter.onState(s);
+            if (s.kind === 'starting' || decided) {
+              return;
+            }
+            decided = true;
+            // never recorded (no history yet) and still off: an explicit off has a history and stays off
+            if (
+              s.kind === 'off' &&
+              live.current.recordByDefault &&
+              lastStatus?.active &&
+              (Object.keys(lastStatus.cellRevisions).length === 0 ||
+                demoCreated.delete(panel.context.path))
+            ) {
+              void observers.get(panel)?.setRecording(true);
+            }
+          },
+          onStatus: s => {
+            lastStatus = s;
+            const before = instanceIds.get(panel);
+            const instanceId = s.active
+              ? observers.get(panel)?.instanceId
+              : undefined;
+            if (instanceId) {
+              instanceIds.set(panel, instanceId);
+            } else {
+              instanceIds.delete(panel);
+            }
+            notebookIds.set(panel, s.notebookId);
+            if (before !== instanceId) {
+              history.recorderChanged(panel as unknown as HistoryPanel);
+            }
+            if (Object.keys(s.cellRevisions).length > 0) {
+              hasHistory.set(panel, true);
+            }
+            presenter.onStatus(s);
+          },
+          onNotebookChanged: newId => {
+            // the history was bound: record again as if the notebook had just been opened
+            const old = observers.get(panel);
+            if (!old) {
+              return;
+            }
+            transport.close(newId, old.instanceId);
+            old.dispose();
+            const next = createObserver();
+            observers.set(panel, next);
+            void next.start();
           }
-          decided = true;
-          // never recorded (no history yet) and still off: an explicit off has a history and stays off
-          if (
-            s.kind === 'off' &&
-            live.current.recordByDefault &&
-            lastStatus?.active &&
-            Object.keys(lastStatus.cellRevisions).length === 0
-          ) {
-            void observers.get(panel)?.setRecording(true);
-          }
-        },
-        onStatus: s => {
-          lastStatus = s;
-          notebookIds.set(panel, s.notebookId);
-          if (Object.keys(s.cellRevisions).length > 0) {
-            hasHistory.set(panel, true);
-          }
-          presenter.onStatus(s);
-        }
-      });
+        });
+      const observer = createObserver();
       observers.set(panel, observer);
       {
         (
@@ -341,6 +376,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         observers.delete(panel);
         presenters.delete(panel);
         notebookIds.delete(panel);
+        instanceIds.delete(panel);
         hasHistory.delete(panel);
       });
       void observer.start();

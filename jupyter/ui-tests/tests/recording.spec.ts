@@ -8,6 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { TEST_IDS } from '../../../core/ts/src/viewer/testids';
 import { fileCells, readModel } from './ghost-check';
+import { compareStored } from './ghost-check';
 import type { Snap } from './ghost-check';
 import {
   active,
@@ -210,7 +211,67 @@ test('recording session', async ({ page: galata, baseURL, playwright }) => {
   await page.locator('.jp-Dialog button.jp-mod-accept').click();
   await hasEvent('kernel_restarted', 40000);
 
+  // 15: the stored state at now equals the saved file; the timeline is in order, no gap left open
+  await cmd(page, 'docmanager:save');
+  await page.waitForTimeout(1500);
+  const finalFile = await fileNow(request, NB2);
+  diffs.push(
+    ...compareStored(
+      'now vs saved file',
+      finalFile,
+      (await latest(request, eid)).notebook.cells
+    )
+  );
+  const all = await events();
+  const ticks = all.map(e => e.tick);
+  if (ticks.some((t, k) => k > 0 && t <= ticks[k - 1])) {
+    diffs.push(`[timeline] ticks not strictly increasing: ${ticks.join(',')}`);
+  }
+  const at = (type: string) => all.findIndex(e => e.type === type);
+  const lastAt = (type: string) =>
+    all.map(e => e.type).lastIndexOf(type);
+  if (!(at('notebook_renamed') >= 0 && at('notebook_renamed') < at('changed_outside_editor') && at('changed_outside_editor') < lastAt('kernel_restarted'))) {
+    diffs.push(
+      `[timeline] order rename ${at('notebook_renamed')}, outside ${at('changed_outside_editor')}, restart ${lastAt('kernel_restarted')}`
+    );
+  }
+  const ended = new Set(
+    all.filter(e => e.type === 'recording_gap_ended').map(e => e.payload.gapId)
+  );
+  for (const e of all) {
+    if (e.type === 'recording_gap_started' && !ended.has(e.payload.gapId)) {
+      diffs.push(`[timeline] gap ${e.payload.gapId} (${e.payload.source}/${e.payload.reason}) left open`);
+    }
+  }
+
   diffs.push(...(await verifyAll(request, eid, snaps)));
+
+  // 16: a run with the browser closed keeps its output (a silent run; page closed, then reopened)
+  const finishedBefore = (await events()).filter(e => e.type === 'run_finished').length;
+  await setSource(page, 0, 'import time\ntime.sleep(6)\nprint("done waiting")');
+  await active(page, 0);
+  await fire(page, 'notebook:run-cell');
+  await expect
+    .poll(async () => (await events()).filter(e => e.type === 'run_started').length, { timeout: 20000 })
+    .toBeGreaterThan(finishedBefore);
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await page.waitForTimeout(500);
+  const context = page.context();
+  await page.close();
+  await new Promise(r => setTimeout(r, 8000));
+  const page2: Any = await context.newPage();
+  page2.on('dialog', d => void d.accept());
+  await openNb(page2, baseURL!, NB2);
+  await expect.poll(() => barState(page2), { timeout: 40000 }).toBe('recording');
+  await expect
+    .poll(async () => {
+      const ev = await events();
+      return (
+        ev.filter(e => e.type === 'run_finished').length > finishedBefore &&
+        ev.some(e => e.type.startsWith('output_') && JSON.stringify(e.payload).includes('done waiting'))
+      );
+    }, { timeout: 30000 })
+    .toBe(true);
   if (diffs.length) {
     console.log('SNAPS ' + snaps.map(x => `${x.name}@${x.tick}`).join(', '));
     const ev = await events();
