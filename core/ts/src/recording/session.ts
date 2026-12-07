@@ -249,7 +249,7 @@ export class RecorderSession {
   close(): void {
     this.closed = true;
     this.disposers.splice(0).forEach(d => d());
-    this.heartbeat?.stop();
+    this.heartbeat?.close();
     this.outbox?.close();
   }
 

@@ -60,6 +60,12 @@ def cell_share(stable: bool, fp: dict[str, Any], rec: dict[str, Any]) -> float:
     return 1.0 if h and h == rfp.get("sourceHash") else 0.0
 
 
+def held_share(file_ids: Iterable[str], history_ids: Iterable[str]) -> float:
+    """The share of the file's cell ids that the history holds, 0 to 1 (0 when either is empty)."""
+    ids, held = set(file_ids), set(history_ids)
+    return len(ids & held) / len(ids) if ids and held else 0.0
+
+
 def fingerprint_dict(fingerprint: Any) -> dict[str, Any]:
     out: dict[str, Any] = {"nbformat": fingerprint.nbformat, "sourceHash": fingerprint.sourceHash}
     if fingerprint.cellIds is not None:

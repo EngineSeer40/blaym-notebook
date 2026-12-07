@@ -68,18 +68,17 @@ export interface RecorderMessage {
 /**
  * Asks the page that embedded or opened this one (JupyterLab) whether this tab
  * records, and hears the answer and every change. Nothing is heard when no host
- * answers (a standalone page), so the line stays hidden. Returns the "record
- * here" request.
+ * answers (a standalone page), so the line stays hidden.
  */
 export function watchRecorder(
   onChange: (
     line: { text: string; tooltip: string } | null,
     instanceId: string | undefined
   ) => void
-): () => void {
+): void {
   const peer = window.parent !== window ? window.parent : window.opener;
   if (!peer) {
-    return () => undefined;
+    return;
   }
   const origin = window.location.origin;
   window.addEventListener('message', ev => {
@@ -97,8 +96,6 @@ export function watchRecorder(
     }
   });
   peer.postMessage({ type: 'blaym:recorder', call: 'get' }, origin);
-  return () =>
-    peer.postMessage({ type: 'blaym:recorder', call: 'recordHere' }, origin);
 }
 
 /** The host's answer to `blaym:switch`. `cancelled` is the user's choice; `failed` carries a plain reason. */

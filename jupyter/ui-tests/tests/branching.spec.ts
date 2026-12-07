@@ -575,6 +575,52 @@ test('branching session', async ({
       .poll(async () => label.getAttribute('data-tick'), { timeout: 10000 })
       .not.toBeNull()
       .catch(() => diffs.push('[B8] the window did not move to a point on Home'));
+    // B8b: an unsaved edit, then a branch made in the window: the question is asked in the window
+    console.log('STEP B8b');
+    await showNb(page, NB);
+    const UNSAVED = 'z = "unsaved_b8b"';
+    await setSource(page, 3, UNSAVED);
+    await page.waitForTimeout(2500);
+    await popup.bringToFront();
+    // the edit is a new event: look back again after it
+    await popup.getByTestId(TEST_IDS.bookLabel).click();
+    await popup.keyboard.press('Home');
+    for (let k = 0; k < 3; k++) {
+      await popup.keyboard.press('ArrowDown'); // Home is the newest point: step back
+      await popup.waitForTimeout(300);
+    }
+    await expect(popup.getByTestId(TEST_IDS.bookHead)).toHaveAttribute(
+      'data-looking-back',
+      '',
+      { timeout: 10000 }
+    );
+    await expect(popup.getByTestId(TEST_IDS.loadingTag)).toHaveCount(0, {
+      timeout: 20000
+    });
+    await popup.getByTestId(TEST_IDS.branchFromHere).click();
+    const winName = popup.getByTestId(TEST_IDS.branchNameField);
+    await winName.fill('win');
+    await winName.press('Enter');
+    await expect(
+      popup.getByTestId(TEST_IDS.unsavedSave),
+      '[B8b] the unsaved-changes question is shown in the history window'
+    ).toBeVisible({ timeout: 20000 });
+    await popup.getByTestId(TEST_IDS.unsavedSave).click();
+    await expect
+      .poll(async () => (await outline(request, eid)).branches.some((b: Any) => b.name === 'win'), { timeout: 30000 })
+      .toBe(true)
+      .catch(() => diffs.push('[B8b] no branch "win" after Save and switch'));
+    await expect(popup.getByTestId(TEST_IDS.bookHead)).not.toHaveAttribute(
+      'data-looking-back',
+      { timeout: 60000 }
+    ).catch(() => diffs.push('[B8b] the window stayed looking back after Save and switch'));
+    await expect(popup.getByTestId(TEST_IDS.branchButton))
+      .toBeEnabled({ timeout: 20000 })
+      .catch(() => diffs.push('[B8b] the window branch button stayed disabled'));
+    await showNb(page, NB);
+    if ((await codes())[3] === UNSAVED) {
+      diffs.push('[B8b] the notebook did not switch: it still holds the unsaved edit');
+    }
     await popup.close();
   } finally {
     await putPlacement('panel');

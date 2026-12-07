@@ -36,7 +36,6 @@ import { BranchSwitch, ServiceTarget } from './switch';
 import type { SwitchResult, SwitchShared } from './switch';
 
 const TOGGLE = 'blaym-jupyter:toggle-recording';
-const RECORD_HERE = 'blaym-jupyter:record-here';
 
 const notifier: Notifier = {
   notify: (severity, text) => {
@@ -96,18 +95,6 @@ export const plugin: JupyterFrontEndPlugin<void> = {
     const instanceIds = new Map<PanelLike, string>();
     const current = (): PanelLike | null =>
       tracker.currentWidget as unknown as PanelLike | null;
-    const recordHere = async (panel?: PanelLike | null): Promise<void> => {
-      const o = panel ? observers.get(panel) : undefined;
-      await o?.recordHere();
-    };
-    app.commands.addCommand(RECORD_HERE, {
-      label: 'Blaym: record here',
-      isEnabled: () => {
-        const p = current();
-        return !!p && !!presenters.get(p)?.described?.recordHere;
-      },
-      execute: () => recordHere(current())
-    });
     app.commands.addCommand(TOGGLE, {
       label: 'Toggle Blaym recording for this notebook',
       isEnabled: () => {
@@ -248,7 +235,6 @@ export const plugin: JupyterFrontEndPlugin<void> = {
           : 'panel',
       notebookId: p => notebookIds.get(p as unknown as PanelLike),
       instanceId: p => instanceIds.get(p as unknown as PanelLike),
-      recordHere: p => recordHere(p as unknown as PanelLike),
       switchBranch
     });
     const transport = new ServerTransport(app.serviceManager.serverSettings);
@@ -288,8 +274,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       // The pill sits in each notebook's toolbar (JupyterLab and Notebook 7).
       const toolbarPill = new StatusPill({
         toggle: () => void toggle(),
-        history: () => history.show(panel as unknown as HistoryPanel),
-        recordHere: () => void recordHere(panel)
+        history: () => history.show(panel as unknown as HistoryPanel)
       });
       void about.then(label => toolbarPill.setAbout(label));
       let lastStatus: NotebookStatus | undefined;

@@ -26,11 +26,10 @@ export interface Shell {
   setNotebook(path: string): void;
   /** `newCount`: changes recorded since the user started looking back. Live and plain looking back show nothing: the ghost header says the rest. */
   setStatus(status: ShellStatus, newCount?: number): void;
-  /** The line shown when another tab or editor holds recording (`null` hides it); `onRecordHere` hears its button. */
+  /** The line shown when another tab or editor holds recording (`null` hides it). */
   setRecorder(line: { text: string; tooltip: string } | null): void;
   /** The version label before the logo (`null` hides it). */
   setAbout(label: AboutLabel | null): void;
-  onRecordHere(fn: () => void): void;
   /** The "Bind history" button: shown while other histories share this notebook's cells. */
   setBind(shown: boolean): void;
   onBind(fn: () => void): void;
@@ -146,13 +145,7 @@ export function createShell(root: HTMLElement): Shell {
   const recorder = div('bv-recorder');
   recorder.hidden = true;
   const recorderText = document.createElement('span');
-  const recordHere = document.createElement('button');
-  recordHere.type = 'button';
-  recordHere.className = 'bv-record-here';
-  recordHere.textContent = 'record here';
-  let recordClicked: () => void = () => undefined;
-  recordHere.addEventListener('click', () => recordClicked());
-  recorder.append(recorderText, recordHere);
+  recorder.append(recorderText);
   const bindButton = document.createElement('button');
   bindButton.type = 'button';
   bindButton.className = 'bv-record-here';
@@ -300,9 +293,6 @@ export function createShell(root: HTMLElement): Shell {
       about.hidden = label === null;
       about.textContent = label?.text ?? '';
       about.title = label?.tooltip ?? '';
-    },
-    onRecordHere(fn) {
-      recordClicked = fn;
     },
     setBind(shown) {
       bindButton.hidden = !shown;

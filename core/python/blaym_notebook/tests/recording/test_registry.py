@@ -102,13 +102,45 @@ def test_rename_copy_and_move_follow_or_split_the_notebook_id(env):
     env.files.add("copy.ipynb")  # a copy while the original exists is a new notebook
     c = env.reg.register(registration(path="copy.ipynb", instance="i2", **fp))
     assert c.notebookId != a.notebookId
-    assert [n.code.root for n in c.notices] == ["copied"] and c.recording is False and c.active
-    env.files.discard("b.ipynb")  # a move outside the editor is a new notebook: binding is the user's choice
+    assert [n.code for n in c.notices] == ["copied"] and c.recording is False and c.active
+    env.files.discard("b.ipynb")  # a move while the original is gone follows the id
     env.files.add("moved.ipynb")
     m = env.reg.register(registration(path="moved.ipynb", **fp))
-    assert m.notebookId not in (a.notebookId, c.notebookId) and m.recording is False
-    assert m.notices == []
-    assert len(env.store.load_all()) == 3
+    assert m.notebookId == a.notebookId and m.recording is True
+    assert [n.code for n in m.notices] == ["moved"]
+    assert len(env.store.load_all()) == 2
+
+
+class _Probe:
+    def __init__(self, cells):
+        self.cells = cells
+
+    def runs_open(self, exploration_id):
+        return 0
+
+    def cell_revisions(self, exploration_id):
+        return dict(self.cells)
+
+    def open_gaps(self, exploration_id):
+        return []
+
+
+def test_a_move_and_the_bind_list_measure_the_history_now_not_the_record(tmp_path):
+    probe = _Probe({"c1": 1, "c2": 1})
+    env = Env(tmp_path, probe=probe)
+    env.files.add("a.ipynb")
+    a = env.reg.register(registration(setRecording=True))  # registered with c1, c2
+    probe.cells = {f"c{i}": 1 for i in range(1, 6)}  # work after the last open: the history now has c1..c5
+    five = dict(ids=tuple(f"c{i}" for i in range(1, 6)), source_hash="later")
+    env.files.add("copy.ipynb")  # (a) the original is present: a copy, listed for binding by what the history holds now
+    c = env.reg.register(registration(path="copy.ipynb", instance="i2", **five))
+    assert c.notebookId != a.notebookId and [n.code for n in c.notices] == ["copied"]
+    listed = env.reg.candidates(c.notebookId, False)
+    assert [(x["notebookId"], x["sharedCells"]) for x in listed] == [(a.notebookId, 1.0)]
+    env.files.discard("a.ipynb")  # (b) the original is gone: the file is that notebook, moved
+    env.files.add("moved.ipynb")
+    m = env.reg.register(registration(path="moved.ipynb", instance="i3", **five))
+    assert m.notebookId == a.notebookId and [n.code for n in m.notices] == ["moved"]
 
 
 def test_aliases_and_liveness(env):
@@ -358,10 +390,9 @@ def test_a_confident_match_gets_its_own_record_and_is_listed_a_partial_one_only_
     assert p.notebookId != a.notebookId and p.recording is False and p.notices == []
     assert env.reg.candidates(p.notebookId, False) == []
     assert [c["notebookId"] for c in env.reg.candidates(p.notebookId, True)] == [a.notebookId]
-    env.files.add("whole.ipynb")
+    env.files.add("whole.ipynb")  # the whole file with the original gone is that notebook, moved
     w = env.reg.register(registration(path="whole.ipynb", instance="i2", ids=ids))
-    assert w.notebookId not in (a.notebookId, p.notebookId) and w.recording is False and w.notices == []
-    assert a.notebookId in [c["notebookId"] for c in env.reg.candidates(w.notebookId, False)]
+    assert w.notebookId == a.notebookId and [n.code for n in w.notices] == ["moved"]
 
 
 def test_a_second_identical_register_writes_nothing(env):

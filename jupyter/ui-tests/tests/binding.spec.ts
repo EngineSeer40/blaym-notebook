@@ -8,7 +8,8 @@ import * as path from 'path';
 import { TEST_IDS } from '../../../core/ts/src/viewer/testids';
 import type { Snap } from './ghost-check';
 import {
-  active, API, apiRequest, barState, cmd, openNb, panelFrame, ranOutputs, sel, setSource, showNb, snap, verifyAll, ROOT
+  active, API, apiRequest, barState, cmd, continueHere, latest, openHistory, openNb, outline, panelFrame, ranOutputs, sel,
+  selectBranch, setSource, showNb, showPanel, snap, stepTo, verifyAll, ROOT
 } from './helpers';
 import type { Any } from './helpers';
 
@@ -34,7 +35,7 @@ const writeNb45 = (rel: string): void =>
     nbformat: 4, nbformat_minor: 5 }, null, 1));
 
 test('binding session', async ({ page: galata, baseURL, playwright }) => {
-  test.setTimeout(90000);
+  test.setTimeout(300000);
   const request = await apiRequest(playwright, baseURL!);
   const page: Any = (galata as Any).page;
   const problems: string[] = [];
@@ -164,5 +165,115 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
   const snaps: Snap[] = [];
   await snap(p2, request, eid, snaps, 'edit after bind');
   problems.push(...(await verifyAll(request, eid, snaps)));
+
+  // ---- after real work, no reopen: a copy outside Jupyter never takes the history; a move keeps it ----
+  const WK = 'wk.ipynb';
+  const WCOPY = 'wk-copy.ipynb';
+  const WMOVED = 'wk-moved.ipynb';
+  fs.writeFileSync(path.join(ROOT, WK), JSON.stringify({
+    cells: ['print("w0")', 'w1 = 1', 'w2 = 2', 'w3 = 3', 'w4 = 4', 'w5 = 5'].map((src, i) => ({ id: `wk-cell-000${i}`, cell_type: 'code', metadata: {}, source: src, execution_count: null, outputs: [] })),
+    metadata: { kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' }, language_info: { name: 'python' } },
+    nbformat: 4, nbformat_minor: 5 }, null, 1));
+  const regs: Any[] = [];
+  page.on('response', async (r: Any) => {
+    if (r.url().includes(`${API}/notebooks/register`) && r.ok()) regs.push(await r.json().catch(() => undefined));
+  });
+  const visibleBar = () => page.locator(sel(TEST_IDS.statusBar) + ':visible').first().getAttribute('data-blaym-state', { timeout: 15000 }).catch(() => 'hidden');
+  const reopenAt = async (rel: string) => {
+    const n = regs.length;
+    await openNb(page, baseURL!, rel);
+    await expect.poll(() => regs.length, { timeout: 20000 }).toBeGreaterThan(n);
+    await page.waitForTimeout(2500);
+    await showNb(page, rel);
+    seen = regs.slice(n);
+    return regs[regs.length - 1];
+  };
+  let seen: Any[] = []; // every register answer of the last open (the notice comes with the first one)
+  step = 'work: open';
+  await openNb(page, baseURL!, WK);
+  await expect.poll(() => visibleBar(), { timeout: 20000 }).toBe('off');
+  await click(page, page.locator(sel(TEST_IDS.statusToggle) + ':visible').first(), 'work: switch on');
+  await expect.poll(() => visibleBar(), { timeout: 20000 }).toBe('recording');
+  await expect.poll(() => regs.length, { timeout: 10000 }).toBeGreaterThan(0);
+  const wid: string = regs[regs.length - 1].explorationId;
+  const wroot: string = (await outline(request, wid)).rootBranchId;
+  step = 'work: edit, run';
+  await setSource(page, 1, 'w1 = 11');
+  await active(page, 0);
+  await cmd(page, 'notebook:run-cell');
+  await ranOutputs(page, 0);
+  await page.waitForTimeout(1500);
+  const tEarly: number = (await outline(request, wid)).highestTick;
+  await active(page, 5);
+  for (let k = 0; k < 3; k++) {
+    await cmd(page, 'notebook:insert-cell-below');
+    await setSource(page, 6 + k, `n${k} = ${k}`);
+  }
+  await active(page, 6);
+  await cmd(page, 'notebook:run-cell');
+  await page.waitForTimeout(1500);
+  await cmd(page, 'docmanager:save');
+  step = 'work: branch and back';
+  await openHistory(page, WK);
+  await showPanel(page);
+  await stepTo(page, tEarly);
+  await continueHere(page, 'wtry');
+  await showNb(page, WK);
+  await setSource(page, 1, 'w1 = 111');
+  await page.waitForTimeout(1500);
+  await cmd(page, 'docmanager:save');
+  await showPanel(page);
+  await selectBranch(page, request, wid, wroot);
+  await panelFrame(page).getByTestId(TEST_IDS.branchSwitch).click();
+  await page.waitForTimeout(4000);
+  step = 'work: delete a cell, save';
+  await showNb(page, WK);
+  await active(page, 0);
+  await cmd(page, 'notebook:delete-cell');
+  await cmd(page, 'docmanager:save');
+  await page.waitForTimeout(3000);
+  const historyBefore = JSON.stringify((await latest(request, wid)).notebook.cells.map((c: Any) => c.code));
+  const fileCellCount = JSON.parse(fs.readFileSync(path.join(ROOT, WK), 'utf8')).cells.length;
+  expect((await latest(request, wid)).notebook.cells.length, 'history holds the saved file cells').toBe(fileCellCount);
+  await page.goto('about:blank');
+  await page.waitForTimeout(3000);
+
+  // (a) a copy made outside Jupyter while the original exists: its own history; Bind offers the original
+  step = 'work: copy outside';
+  fs.copyFileSync(path.join(ROOT, WK), path.join(ROOT, WCOPY));
+  const rc = await reopenAt(WCOPY);
+  expect(rc.explorationId, 'the copy never takes the original history').not.toBe(wid);
+  expect(JSON.stringify((await latest(request, wid)).notebook.cells.map((c: Any) => c.code)), 'the original history is unchanged by the copy').toBe(historyBefore);
+  await cmd(page, 'blaym-jupyter:show-history');
+  const hfc = panelFrame(page);
+  await expect(hfc.getByTestId(TEST_IDS.bindButton), 'Bind offered on the copy').toBeVisible({ timeout: 30000 });
+  await hfc.getByTestId(TEST_IDS.bindButton).click();
+  const crows = hfc.getByTestId(TEST_IDS.bindRow);
+  await expect(crows.first()).toBeVisible({ timeout: 30000 });
+  const ctexts: string[] = [];
+  for (let i = 0; i < (await crows.count()); i++) ctexts.push((await crows.nth(i).innerText()).replace(/\n/g, ' | '));
+  expect(ctexts.some(t => t.includes(WK)), `the Bind list offers ${WK}: ${JSON.stringify(ctexts)}`).toBe(true);
+  await page.goto('about:blank');
+  await page.waitForTimeout(3000);
+  fs.rmSync(path.join(ROOT, WCOPY));
+
+  // (b) the original moved outside Jupyter (old file gone): the same history, recording on, "moved" shown
+  step = 'work: move outside';
+  fs.renameSync(path.join(ROOT, WK), path.join(ROOT, WMOVED));
+  const rm = await reopenAt(WMOVED);
+  expect(rm.explorationId, 'a moved notebook keeps its history').toBe(wid);
+  expect(rm.recording, 'recording is on after the move').toBe(true);
+  expect(seen.flatMap(r => (r?.notices ?? []).map((n: Any) => n.code)), 'the moved notice').toContain('moved');
+  await expect(page.getByText(/looks like it was moved/).first(), 'the "moved" message is shown').toBeVisible({ timeout: 15000 });
+  await expect.poll(() => visibleBar(), { timeout: 20000 }).toBe('recording');
+  const accepted2 = page.waitForResponse(
+    async (r: Any) => r.url().includes(`${API}/ingest`) && (await r.text().catch(() => '')).includes('"accepted"'),
+    { timeout: 20000 }
+  );
+  await setSource(page, 0, 'w1 = "after_move"');
+  await accepted2;
+  await expect
+    .poll(async () => (await latest(request, wid)).notebook.cells.some((c: Any) => c.code === 'w1 = "after_move"'), { timeout: 20000, message: 'the edit reaches the original history' })
+    .toBe(true);
   expect(problems, problems.join('\n')).toEqual([]);
 });

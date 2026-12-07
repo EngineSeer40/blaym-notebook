@@ -32,8 +32,6 @@ export interface HistoryDeps {
   notebookId: (panel: HistoryPanel) => string | undefined;
   /** This tab's recorder id when it holds the notebook. */
   instanceId: (panel: HistoryPanel) => string | undefined;
-  /** "Record here" for a notebook another tab or editor is recording. */
-  recordHere: (panel: HistoryPanel) => Promise<void>;
   /** Switch the notebook at `path` to a branch (opening it first if it is closed). */
   switchBranch: (
     panel: HistoryPanel,
@@ -105,12 +103,13 @@ export class HistoryViews {
   private tell(win: Window, panel: HistoryPanel): void {
     const d = this.recorder.get(panel);
     const instanceId = this.deps.instanceId(panel);
+    const elsewhere = !!d?.key.startsWith('other-');
     win.postMessage(
       {
         type: 'blaym:recorder',
-        here: !d?.recordHere,
+        here: !elsewhere,
         ...(instanceId ? { instanceId } : {}),
-        ...(d?.recordHere
+        ...(elsewhere && d
           ? { line: d.line ?? d.label, tooltip: d.tooltip }
           : {})
       },
@@ -243,8 +242,6 @@ export class HistoryViews {
           pages.add(win);
           this.pages.set(panel, pages);
           this.tell(win, panel);
-        } else if (m.call === 'recordHere') {
-          void this.deps.recordHere(panel);
         }
         return;
       }

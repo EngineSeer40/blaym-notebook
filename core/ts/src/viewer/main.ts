@@ -351,27 +351,25 @@ if (app) {
   renderView();
   renderSwitch();
   let bindInstance: string | undefined;
-  shell.onRecordHere(
-    watchRecorder((line, instanceId) => {
-      shell.setRecorder(line);
-      if (instanceId === bindInstance) {
-        return;
-      }
-      // a new recorder id: ask once whether other histories share this notebook's cells
-      bindInstance = instanceId;
-      shell.setBind(false);
-      if (instanceId) {
-        void client
-          .candidates({ notebookId: explorationId })
-          .then(r => {
-            if (bindInstance === instanceId) {
-              shell.setBind(r.candidates.length > 0);
-            }
-          })
-          .catch(() => undefined);
-      }
-    })
-  );
+  watchRecorder((line, instanceId) => {
+    shell.setRecorder(line);
+    if (instanceId === bindInstance) {
+      return;
+    }
+    // a new recorder id: ask once whether other histories share this notebook's cells
+    bindInstance = instanceId;
+    shell.setBind(false);
+    if (instanceId) {
+      void client
+        .candidates({ notebookId: explorationId })
+        .then(r => {
+          if (bindInstance === instanceId) {
+            shell.setBind(r.candidates.length > 0);
+          }
+        })
+        .catch(() => undefined);
+    }
+  });
   shell.onBind(() => {
     if (bindInstance) {
       openBind(shell.bindSlot, client, explorationId, bindInstance);

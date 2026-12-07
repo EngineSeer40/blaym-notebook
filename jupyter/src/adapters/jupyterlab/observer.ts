@@ -259,30 +259,6 @@ export class NotebookObserver {
     void this.waitForTakeover(this.notebookId);
   }
 
-  /**
-   * "Record here": take recording from another tab (the lock, when it is in
-   * this browser) or editor (the registry, with `takeover`).
-   */
-  async recordHere(): Promise<void> {
-    const state = this.session.state;
-    const id = this.notebookId;
-    if (state.kind !== 'inactive' || state.reason === 'collaboration' || !id) {
-      return;
-    }
-    if (state.reason === 'other_tab') {
-      this.deps.election.cancelTakeover?.();
-      if (!(await this.deps.election.steal?.(id))) {
-        return;
-      }
-      if (this.disposed) {
-        this.deps.election.releaseLock?.();
-        return;
-      }
-      await this.startSession(id);
-    }
-    await this.session.takeover();
-  }
-
   /** A tab that lost the election takes over when the holder goes away. */
   private async waitForTakeover(notebookId: string): Promise<void> {
     const won = (await this.deps.election.takeover?.(notebookId)) ?? false;

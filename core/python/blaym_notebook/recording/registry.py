@@ -20,7 +20,7 @@ from blaym_notebook_types import (
     OpenGap,
 )
 
-from .identity import CONFIDENT_SHARE, cell_ids_stable, cell_share, fingerprint_dict, match_record, notebook_fingerprint
+from .identity import CONFIDENT_SHARE, cell_ids_stable, cell_share, fingerprint_dict, held_share, match_record, notebook_fingerprint
 from .outside import NotebookParseError, content_hash, parse_notebook
 from .ports import Clock, Ids, RegistryStore, StateProbe
 
@@ -140,6 +140,18 @@ class Registry:
         renamed = self._renamed_from(reg.path)
         if renamed is not None:  # an open page that has not learned the new path yet
             return renamed, []
+        moved = self._moved_from(reg.cellIdsStable, fp)
+        if moved is not None:  # moved outside the editor: the old file is gone, the history holds nearly all its cells
+            old = moved.get("path")
+            if old:
+                moved.setdefault("previousPaths", []).append(old)
+            moved["path"] = reg.path
+            moved["root"] = self._root
+            moved["pathMissing"] = False
+            moved["fingerprint"] = fp
+            moved["cellIdsStable"] = reg.cellIdsStable
+            self._save(moved)
+            return moved, ["moved"]
         found = match_record(reg.cellIdsStable, fp, self._records.values(), self._gone)
         notices: list[str] = []
         if found is not None:
@@ -162,6 +174,29 @@ class Registry:
         self._records[rec["notebookId"]] = rec
         self._save(rec)
         return rec, notices
+
+    def _current_ids(self, rec: dict[str, Any]) -> list[str]:
+        """The history's current cell ids (the tip of every cell); the record's own list when the history has none."""
+        if self._probe:
+            now = self._probe.cell_revisions(rec["notebookId"])
+            if now:
+                return list(now)
+        return list((rec.get("fingerprint") or {}).get("cellIds") or [])
+
+    def _moved_from(self, stable: bool, fp: dict[str, Any]) -> Optional[dict[str, Any]]:
+        """The record whose file is gone and whose history holds nearly all of this file's cells, or None."""
+        best: Optional[tuple[tuple[float, int, str], dict[str, Any]]] = None
+        for rec in self._records.values():
+            if not self._gone(rec) or cell_share(stable, fp, rec) <= 0:
+                continue
+            share = held_share(fp.get("cellIds") or [], self._current_ids(rec)) if stable \
+                else cell_share(stable, fp, rec)
+            if share < CONFIDENT_SHARE:
+                continue
+            key = (share, -int(rec.get("createdMs", 0)), "".join(chr(0x10FFFF - ord(c)) for c in rec["notebookId"]))
+            if best is None or key > best[0]:
+                best = (key, rec)
+        return best[1] if best else None
 
     def new_id(self) -> str:
         return self._ids.new()
@@ -508,6 +543,8 @@ class Registry:
             out = []
             for rec in self._records.values():
                 share = cell_share(bool(me.get("cellIdsStable")), me["fingerprint"], rec)
+                if share > 0 and me.get("cellIdsStable"):
+                    share = held_share(me["fingerprint"].get("cellIds") or [], self._current_ids(rec))
                 if rec["notebookId"] == notebook_id or (share < CONFIDENT_SHARE and not include_all):
                     continue
                 last = self._last_path(rec)

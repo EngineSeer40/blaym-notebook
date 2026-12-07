@@ -14,7 +14,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export interface PillActions {
   toggle(): void;
   history(): void;
-  recordHere(): void;
 }
 
 /** The short word shown beside the name for the states that are not on or off. */
@@ -62,7 +61,6 @@ function button(cls: string, text?: string): HTMLButtonElement {
 export class StatusPill extends Widget {
   private readonly toggle = button('blaym-toggle');
   private readonly history = button('blaym-history-button', 'History');
-  private readonly here = button('blaym-record-here', 'record here');
   private readonly note = document.createElement('span');
   private readonly about = document.createElement('span');
 
@@ -85,14 +83,12 @@ export class StatusPill extends Widget {
     this.toggle.addEventListener('click', () => actions.toggle());
     this.history.setAttribute('data-testid', TEST_IDS.historyButton);
     this.history.addEventListener('click', () => actions.history());
-    this.here.addEventListener('click', () => actions.recordHere());
     this.node.append(
       logo(),
       name,
       this.note,
       this.about,
       this.toggle,
-      this.here,
       this.history
     );
     this.render(undefined, false);
@@ -117,9 +113,6 @@ export class StatusPill extends Widget {
     this.toggle.setAttribute('aria-label', d?.label ?? 'Blaym: starting');
     this.toggle.title = d?.tooltip ?? '';
     this.toggle.disabled = !settled;
-    this.toggle.hidden = !!d?.recordHere;
-    this.here.hidden = !d?.recordHere;
-    this.here.title = d?.tooltip ?? '';
     this.note.textContent = SUFFIX[key] ?? '';
     this.history.disabled = !hasHistory;
     this.history.classList.toggle('blaym-muted', !on);
