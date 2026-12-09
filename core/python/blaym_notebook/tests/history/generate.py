@@ -26,7 +26,7 @@ from hypothesis import strategies as st
 from blaym_notebook.history.apply import apply
 from blaym_notebook.tests.history.scenario import Scenario
 
-# The 24 event types of the contract (used by the generator self-tests).
+# The 25 event types of the contract (used by the generator self-tests).
 ALL_EVENT_TYPES = (
     "notebook_snapshot", "cell_inserted", "cell_deleted", "cell_moved", "cell_type_changed",
     "cell_outputs_cleared",
@@ -34,7 +34,7 @@ ALL_EVENT_TYPES = (
     "run_started", "run_finished", "output_added", "output_replaced", "outputs_cleared",
     "kernel_started", "kernel_restarted", "notebook_renamed", "notebook_copied",
     "changed_outside_editor", "chat_message_added", "chat_message_updated",
-    "branch_point_created", "recording_gap_started", "recording_gap_ended",
+    "branch_point_created", "recording_gap_started", "recording_gap_ended", "author_noted",
 )
 
 SHAPES = ("none", "one", "nested", "siblings", "before_parent", "first", "mixed")
@@ -177,7 +177,7 @@ def _applicable(b: _Builder, step: int) -> list[str]:
     running = [r for r in runs if r.status.root == "running"]
     with_cell = b.runs_with_cell()
     names = ["insert", "insert", "chat", "kernel_start", "gap_start", "rename", "copy",
-             "nb_meta", "outside"]
+             "nb_meta", "outside", "note"]
     if cells:
         names += ["delete", "move", "move", "type", "user_clear", "edit", "edit", "edit", "cell_meta",
                   "run", "run", "restart"]
@@ -304,6 +304,12 @@ def _act(b: _Builder, draw, name: str) -> None:
                kind=draw(st.sampled_from(["person", "agent"])),
                chat_time_ms=draw(st.integers(0, 10**6)),
                source=draw(st.sampled_from(["jupyter-ai", "vscode-copilot"])))
+    elif name == "note":
+        action = draw(st.sampled_from(["ran", "added", "removed"] if state.notebook.cells else ["added"]))
+        if action == "added":
+            s.note(action, code=_code(draw))
+        else:
+            s.note(action, cell_id=_pick_cell(b, draw).cellId)
     elif name == "chat_update":
         msg = draw(st.sampled_from(state.chat))
         s.chat_update(msg.messageId, source=msg.chatSource, body=msg.body + draw(st.sampled_from(["a", " more", "\n"])))

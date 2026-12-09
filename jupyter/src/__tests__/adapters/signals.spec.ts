@@ -1,9 +1,10 @@
 import { AuthorMarker } from 'blaym-notebook-core';
 import type { AuthorSignal } from 'blaym-notebook-core';
 import { createSignalsFor } from '../../adapters/jupyterlab/signals';
+import type { ExecutedLike, Ghost } from '../../adapters/jupyterlab/signals';
 
-function setup(provider?: string) {
-  let handler: ((s: unknown, a: { id: string }) => void) | undefined;
+function setup(ghost?: Ghost) {
+  let handler: ((s: unknown, a: ExecutedLike) => void) | undefined;
   let now = 1000;
   const got: AuthorSignal[] = [];
   let typing: ((t: string) => void) | undefined;
@@ -17,12 +18,13 @@ function setup(provider?: string) {
     },
     clock: { nowMs: () => now },
     activeCellId: () => 'c1',
-    lastProvider: () => provider
+    lastGhost: () => ghost
   });
   const off = signals.onSignal(s => got.push(s));
   return {
     type: (t: string) => typing?.(t),
-    run: (id: string) => handler?.(null, { id }),
+    run: (id: string, args?: Record<string, unknown>) =>
+      handler?.(null, { id, args }),
     got,
     off,
     at: (t: number) => (now = t),
@@ -31,15 +33,77 @@ function setup(provider?: string) {
 }
 
 describe('JupyterLab author signals', () => {
-  test('AI tool commands signal ai/known with the active cell; other commands do not', () => {
+  test('AI tool commands signal ai/known with the cell and content from their arguments, an AI inline accept with the ghost text; other commands do not', () => {
     const s = setup();
-    s.run('jupyterlab-ai-commands:add-cell');
+    s.run('jupyterlab-ai-commands:set-cell-content', {
+      notebookPath: 'a.ipynb',
+      cellId: 'c7',
+      content: 'x = 1',
+      showDiff: false
+    });
+    s.run('jupyterlab-ai-commands:run-cell', {
+      notebookPath: 'a.ipynb',
+      cellId: 'c8'
+    });
+    s.run('jupyterlab-ai-commands:add-cell', {
+      notebookPath: 'a.ipynb',
+      referenceCellId: 'c8',
+      content: 'y = 2',
+      cellType: 'code',
+      position: 'after'
+    });
+    s.run('jupyterlab-ai-commands:add-cell', {
+      notebookPath: 'a.ipynb',
+      content: ''
+    });
+    s.run('jupyterlab-ai-commands:delete-cell', {
+      notebookPath: 'a.ipynb',
+      cellId: 'c9'
+    });
     s.run('notebook:run-cell');
     expect(s.got).toEqual([
-      { kind: 'ai', confidence: 'known', atMs: 1000, cellId: 'c1' }
+      {
+        kind: 'ai',
+        confidence: 'known',
+        atMs: 1000,
+        cellId: 'c7',
+        content: { code: 'x = 1' }
+      },
+      {
+        kind: 'ai',
+        confidence: 'known',
+        atMs: 1000,
+        cellId: 'c8',
+        action: { kind: 'ran' }
+      },
+      {
+        kind: 'ai',
+        confidence: 'known',
+        atMs: 1000,
+        action: { kind: 'added', code: 'y = 2' }
+      },
+      {
+        kind: 'ai',
+        confidence: 'known',
+        atMs: 1000,
+        cellId: 'c9',
+        action: { kind: 'removed' }
+      }
     ]);
     s.off();
     expect(s.has()).toBe(false);
+    const g = setup({ provider: 'jupyter-ai:chat', text: 'df = load()' });
+    g.run('inline-completer:accept');
+    expect(g.got).toEqual([
+      {
+        kind: 'ai',
+        confidence: 'known',
+        atMs: 1000,
+        cellId: 'c1',
+        content: { inserted: 'df = load()' }
+      }
+    ]);
+    g.off();
   });
 
   test('typing inputs signal person/known, throttled per cell; paste and drop do not', () => {
@@ -60,9 +124,9 @@ describe('JupyterLab author signals', () => {
 
   test('window boundaries: 0 and 249 ms match on either side, 251 does not', () => {
     for (const [offset, want] of [
-      [0, 'ai'],
-      [249, 'ai'],
-      [-249, 'ai'],
+      [0, 'person'],
+      [249, 'person'],
+      [-249, 'person'],
       [251, 'unknown'],
       [-251, 'unknown']
     ] as const) {
@@ -70,11 +134,10 @@ describe('JupyterLab author signals', () => {
       const m = new AuthorMarker({
         signals: { onSignal: f => ((cb = f), () => undefined) },
         clock: { nowMs: () => 5000 },
-        scheduler: { setTimeout: () => ({ cancel: () => undefined }) } as never,
-        boundary: () => undefined
+        expect: () => undefined
       });
       cb!({
-        kind: 'ai',
+        kind: 'person',
         confidence: 'known',
         atMs: 5000 + offset,
         cellId: 'c1'

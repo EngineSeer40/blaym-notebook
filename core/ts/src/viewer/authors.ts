@@ -7,13 +7,13 @@
 import type { AuthorConfidence, AuthorHint } from 'blaym-notebook-types';
 import type { ContextEntry } from './context';
 
-/** Author marking is hidden until S7 fixes it (owner, 2026-12-04; document map C28). */
-export const SHOW_AUTHORS = false;
+/** Author labels are shown in the changes rows, ghost book cells and legend. */
+export const SHOW_AUTHORS = true;
 
 export interface CellAuthor {
   author: AuthorHint;
   confidence: AuthorConfidence | null;
-  /** The chat turn that made the change, when it is known (S7); nothing sets it yet. */
+  /** The chat turn that made the change, when it is known. */
   chatTurnId?: string;
 }
 
@@ -40,7 +40,11 @@ export function authors(
         e.cellId,
         e.author === 'person' && e.confidence === 'guess'
           ? UNKNOWN_AUTHOR
-          : { author: e.author, confidence: e.confidence }
+          : {
+              author: e.author,
+              confidence: e.confidence,
+              ...(e.chatTurnId ? { chatTurnId: e.chatTurnId } : {})
+            }
       );
     }
   }

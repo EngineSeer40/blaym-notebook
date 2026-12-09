@@ -9,6 +9,7 @@
  */
 import type { RebuiltState } from 'blaym-notebook-types';
 import { authors } from '../authors';
+import { promptTick } from '../turns';
 import { diff } from '../diff';
 import type { ContextEntry } from '../context';
 import type { CellNamer } from '../cellname';
@@ -307,6 +308,12 @@ export function createGhost(
           ? 'No notebook state could be built for this moment.'
           : undefined,
       header,
+      onPrompt: turnId => {
+        const at = promptTick(entries, turnId);
+        if (at !== undefined) {
+          session.focus.goto(view.branchId, at);
+        }
+      },
       onBackToNow:
         view.mode === 'lookingBack'
           ? () => {

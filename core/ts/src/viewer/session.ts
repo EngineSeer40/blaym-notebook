@@ -10,7 +10,7 @@ import { initialState, navigator } from '../navigation';
 import type { INavState, IView, NavInput, NavRequest } from '../navigation';
 import type { Cancel } from '../shared/schedule';
 import type { Client } from './client';
-import { ClientError } from './host';
+import { ClientError, SWITCH_UNAVAILABLE } from './host';
 import type { SwitchAnswer } from './host';
 import { createFocus } from './focus';
 import type { IFocusStore } from './focus';
@@ -225,11 +225,7 @@ export function createSession(o: SessionOptions): Session {
   async function askHost(branchId: string): Promise<SwitchAnswer> {
     return o.switchHost
       ? o.switchHost(branchId)
-      : {
-          status: 'failed',
-          reason:
-            'Switching branches needs JupyterLab; it is not available here'
-        };
+      : { status: 'failed', reason: SWITCH_UNAVAILABLE };
   }
 
   async function refreshOutline(): Promise<void> {

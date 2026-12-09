@@ -1,77 +1,78 @@
-import './plotly-base.css';
-import './viewer.css';
-import { createClient } from './client';
-import type { Backend } from './client';
+import "./plotly-base.css";
+import "./viewer.css";
+import { createClient } from "./client";
+import type { Backend } from "./client";
 import {
   createHostChannel,
   requestSwitch,
   watchRecorder,
-  windowPort
-} from './host';
-import { openBind } from './bind';
-import { el } from './dom';
-import { TEST_IDS } from './testids';
-import { createBaseCache } from './diffbase';
-import { createGhost } from './ghost';
-import { createOutputRenderer, createQuickOutputRenderer } from './outputs';
-import { createFrames, createSizeMemory } from './frames';
-import { createTimelines } from './timelines';
-import { createSession } from './session';
-import { createChanges } from './changes';
-import type { VersionMode } from './modes';
-import { createTree } from './tree';
-import { createSearch } from './search';
-import { createBranchControl } from './branches';
-import { cellName } from './cellname';
-import { renderConversation } from './conversation';
-import { aboutLabel } from './about';
-import type { ServiceInfo } from 'blaym-notebook-types';
-import { createShell } from './shell';
-import type { PanelView, ShellStatus } from './shell';
-import { startTheme } from './theme';
+  windowPort,
+} from "./host";
+import { openBind } from "./bind";
+import { el } from "./dom";
+import { TEST_IDS } from "./testids";
+import { createBaseCache } from "./diffbase";
+import { createGhost } from "./ghost";
+import { createOutputRenderer, createQuickOutputRenderer } from "./outputs";
+import { createFrames, createSizeMemory } from "./frames";
+import { createTimelines } from "./timelines";
+import { createSession } from "./session";
+import { createChanges } from "./changes";
+import type { VersionMode } from "./modes";
+import { createTree } from "./tree";
+import { createSearch } from "./search";
+import { createBranchControl } from "./branches";
+import { cellName } from "./cellname";
+import { renderConversation } from "./conversation";
+import { promptTicks } from "./turns";
+import { aboutLabel } from "./about";
+import type { ServiceInfo } from "blaym-notebook-types";
+import { createShell } from "./shell";
+import type { PanelView, ShellStatus } from "./shell";
+import { startTheme } from "./theme";
 
 /** The address fragment: `#explorationId=..&mode=direct|host&base=..&branch=..&orientation=..`,
  * and optionally `versions=grouped|sessions` (the version list's mode), `view=changes` and `panel=collapsed|open` (the side panel), `search=` (open with a query typed), `branches=open` (the branch dropdown open), `tick=` (open looking back at that tick) and `select=` (select the timeline entry at that tick). */
 function readFragment(): URLSearchParams {
-  return new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  return new URLSearchParams(window.location.hash.replace(/^#/, ""));
 }
 
 const scheduler = {
   setTimeout: (fn: () => void, ms: number) => {
     const handle = window.setTimeout(fn, ms);
     return () => window.clearTimeout(handle);
-  }
+  },
 };
 
 const hostPort = windowPort();
 startTheme(window, hostPort);
 
 const params = readFragment();
-const explorationId = params.get('explorationId') ?? '';
-const mode = params.get('mode') === 'direct' ? 'direct' : 'host';
+const explorationId = params.get("explorationId") ?? "";
+const mode = params.get("mode") === "direct" ? "direct" : "host";
 const channel =
-  mode === 'direct'
+  mode === "direct"
     ? undefined
     : createHostChannel({ port: hostPort, scheduler });
 const backend: Backend = channel
-  ? { kind: 'host', channel }
-  : { kind: 'direct', base: params.get('base') ?? '' };
+  ? { kind: "host", channel }
+  : { kind: "direct", base: params.get("base") ?? "" };
 
 const client = createClient({ backend, scheduler });
 const session = createSession({
   client,
   explorationId,
-  activeBranchId: params.get('branch') ?? '',
-  switchHost: branchId =>
+  activeBranchId: params.get("branch") ?? "",
+  switchHost: (branchId) =>
     requestSwitch(branchId, undefined, () =>
-      askUnsaved ? askUnsaved() : Promise.resolve(false)
-    )
+      askUnsaved ? askUnsaved() : Promise.resolve(false),
+    ),
 });
 /** Asks in this page whether to save the notebook's unsaved changes and switch (set once the shell exists). */
 let askUnsaved: (() => Promise<boolean>) | undefined;
 
 /** The remembered side panel choices; the webview may block local storage, so every use is guarded. */
-const STORE_KEY = 'blaym-panel';
+const STORE_KEY = "blaym-panel";
 function recall(): {
   view?: string;
   collapsed?: boolean;
@@ -80,7 +81,7 @@ function recall(): {
   diff?: boolean;
 } {
   try {
-    return JSON.parse(window.localStorage.getItem(STORE_KEY) ?? '{}');
+    return JSON.parse(window.localStorage.getItem(STORE_KEY) ?? "{}");
   } catch {
     return {};
   }
@@ -89,21 +90,21 @@ function remember(patch: object): void {
   try {
     window.localStorage.setItem(
       STORE_KEY,
-      JSON.stringify({ ...recall(), ...patch })
+      JSON.stringify({ ...recall(), ...patch }),
     );
   } catch {
     // Not remembered; the panel still works.
   }
 }
 
-const app = document.getElementById('app');
+const app = document.getElementById("app");
 if (app) {
   const shell = createShell(app);
   askUnsaved = () =>
-    new Promise<boolean>(resolve => {
+    new Promise<boolean>((resolve) => {
       const slot = shell.bindSlot;
-      const box = el('div', 'bv-bind-box');
-      const popup = el('div', 'bv-bind-popup');
+      const box = el("div", "bv-bind-box");
+      const popup = el("div", "bv-bind-popup");
       popup.append(box);
       const answer = (accept: boolean) => {
         slot.replaceChildren();
@@ -113,57 +114,57 @@ if (app) {
         text: string,
         testId: string,
         accept: boolean,
-        title: string
+        title: string,
       ) => {
-        const b = el('button', 'bv-button', text);
-        b.type = 'button';
+        const b = el("button", "bv-button", text);
+        b.type = "button";
         b.title = title;
-        b.setAttribute('data-testid', testId);
-        b.addEventListener('click', () => answer(accept));
+        b.setAttribute("data-testid", testId);
+        b.addEventListener("click", () => answer(accept));
         return b;
       };
-      const buttons = el('div', 'bv-bind-buttons');
+      const buttons = el("div", "bv-bind-buttons");
       buttons.append(
         button(
-          'Cancel',
+          "Cancel",
           TEST_IDS.unsavedCancel,
           false,
-          'Stay on this branch and keep your unsaved changes'
+          "Stay on this branch and keep your unsaved changes",
         ),
         button(
-          'Save and switch',
+          "Save and switch",
           TEST_IDS.unsavedSave,
           true,
-          'Save the notebook, then switch'
-        )
+          "Save the notebook, then switch",
+        ),
       );
       box.append(
-        el('div', 'bv-bind-title', 'Unsaved changes'),
+        el("div", "bv-bind-title", "Unsaved changes"),
         el(
-          'div',
+          "div",
           undefined,
-          'This notebook has changes that are not saved. Save them and switch, or cancel and stay as you are.'
+          "This notebook has changes that are not saved. Save them and switch, or cancel and stay as you are.",
         ),
-        buttons
+        buttons,
       );
       slot.replaceChildren(popup);
     });
   // The version label is a courtesy: no answer, no label.
   void client
-    .request('info', {})
-    .then(info => shell.setAbout(aboutLabel(info as ServiceInfo)))
+    .request("info", {})
+    .then((info) => shell.setAbout(aboutLabel(info as ServiceInfo)))
     .catch(() => undefined);
   const timelines = createTimelines({ client, explorationId, session });
   const isMode = (v: unknown): v is VersionMode =>
-    v === 'grouped' || v === 'sessions';
-  const versionsParam = params.get('versions');
+    v === "grouped" || v === "sessions";
+  const versionsParam = params.get("versions");
   const versionMode: VersionMode = isMode(versionsParam)
     ? versionsParam
     : isMode(recall().grouping)
       ? (recall().grouping as VersionMode)
-      : 'grouped';
+      : "grouped";
   shell.setGrouping(versionMode);
-  shell.onGroupingChange(mode => {
+  shell.onGroupingChange((mode) => {
     remember({ grouping: mode });
     shell.setGrouping(mode);
     changesList.setMode(mode);
@@ -172,8 +173,8 @@ if (app) {
   // Cells are named by their place and first line, from the state on show when it has them.
   const nameCell = (cellId: string, entryIndex?: number | null): string => {
     const result = session.view().shown?.result;
-    const cells = result?.status === 'ok' ? result.state.notebook.cells : [];
-    const at = cells.findIndex(c => c.cellId === cellId);
+    const cells = result?.status === "ok" ? result.state.notebook.cells : [];
+    const at = cells.findIndex((c) => c.cellId === cellId);
     return at >= 0
       ? cellName(cells[at].code, at)
       : cellName(undefined, entryIndex);
@@ -182,13 +183,13 @@ if (app) {
   const baseCache = createBaseCache(client, explorationId);
   const sizes = createSizeMemory();
   const renderOutput = createOutputRenderer({
-    fetchBlob: contentHash => client.blob({ explorationId, contentHash }),
-    sizes
+    fetchBlob: (contentHash) => client.blob({ explorationId, contentHash }),
+    sizes,
   });
   // "diff in notebook": the ghost book draws the selected point's diff only when on.
   let diffInNotebook = !!recall().diff;
   shell.setDiffInNotebook(diffInNotebook);
-  shell.onDiffInNotebookChange(on => {
+  shell.onDiffInNotebookChange((on) => {
     diffInNotebook = on;
     remember({ diff: on });
     shell.setDiffInNotebook(on);
@@ -209,38 +210,38 @@ if (app) {
           shell.setDiffInNotebook(true);
         }
         ghostShow();
-      }
-    }
+      },
+    },
   );
   // `frames=moving` (harness) holds the moving state; `pace` and `lag` tune the typing.
-  const frames = createFrames({ hold: params.get('frames') === 'moving' });
-  const scrollParam = params.get('tscroll');
+  const frames = createFrames({ hold: params.get("frames") === "moving" });
+  const scrollParam = params.get("tscroll");
   const treeView = createTree(shell.tree, session, timelines, nameCell, {
-    zoom: Number(params.get('zoom')) || undefined,
+    zoom: Number(params.get("zoom")) || undefined,
     scroll:
-      scrollParam === 'oldest'
-        ? 'oldest'
+      scrollParam === "oldest"
+        ? "oldest"
         : scrollParam
           ? Number(scrollParam)
           : undefined,
-    legend: params.get('legend') === 'open',
+    legend: params.get("legend") === "open",
     hidden: recall().hidden,
-    onHiddenChange: hidden => remember({ hidden }),
-    frames
+    onHiddenChange: (hidden) => remember({ hidden }),
+    frames,
   });
   treeView.setMode(versionMode);
   // The view: anything unknown, a remembered `list` included, falls back to changes.
   const isView = (v: unknown): v is PanelView =>
-    v === 'changes' || v === 'tree';
+    v === "changes" || v === "tree";
   // The view shown before a search began, and the one the panel returns to.
-  let before: PanelView = 'changes';
+  let before: PanelView = "changes";
   let searching = false;
-  const wantView = params.get('view') ?? recall().view;
-  let panelView: PanelView = 'changes';
+  const wantView = params.get("view") ?? recall().view;
+  let panelView: PanelView = "changes";
   let ghostRefresh: () => void = () => undefined;
   let ghostShow: () => void = () => undefined;
   const showView = (view: PanelView) => {
-    if (view !== 'search') {
+    if (view !== "search") {
       before = view;
     }
     panelView = view;
@@ -249,7 +250,7 @@ if (app) {
     treeView.refresh();
     ghostRefresh();
   };
-  shell.onViewChange(view => {
+  shell.onViewChange((view) => {
     remember({ view });
     showView(view);
   });
@@ -258,15 +259,15 @@ if (app) {
     explorationId,
     session,
     timelines,
-    scheduler
+    scheduler,
   });
   // A query shows the hits; clearing it (Escape too) returns to the earlier view.
   const onSearch = (text: string) => {
     search.setQuery(text);
-    const active = text.trim() !== '';
+    const active = text.trim() !== "";
     if (active !== searching) {
       searching = active;
-      showView(active ? 'search' : before);
+      showView(active ? "search" : before);
     }
   };
   createBranchControl(
@@ -275,21 +276,21 @@ if (app) {
     timelines,
     client,
     explorationId,
-    params.get('branches') === 'open'
+    params.get("branches") === "open",
   );
   shell.onSearch(onSearch);
-  shell.onCollapseChange(collapsed => {
+  shell.onCollapseChange((collapsed) => {
     remember({ collapsed });
     shell.setCollapsed(collapsed);
   });
   shell.setCollapsed(
-    params.has('panel')
-      ? params.get('panel') === 'collapsed'
-      : !!recall().collapsed
+    params.has("panel")
+      ? params.get("panel") === "collapsed"
+      : !!recall().collapsed,
   );
-  showView(isView(wantView) ? wantView : 'changes');
+  showView(isView(wantView) ? wantView : "changes");
   // `search=` opens with that query typed (the harness).
-  const wantSearch = params.get('search');
+  const wantSearch = params.get("search");
   if (wantSearch) {
     shell.setSearch(wantSearch);
     onSearch(wantSearch);
@@ -301,39 +302,54 @@ if (app) {
     renderOutput,
     {
       cache: baseCache,
-      active: () => panelView === 'changes' && diffInNotebook
+      active: () => panelView === "changes" && diffInNotebook,
     },
     {
       frames,
       output: createQuickOutputRenderer(sizes),
-      pace: Number(params.get('pace')) || undefined,
-      lagMs: Number(params.get('lag')) || undefined
+      pace: Number(params.get("pace")) || undefined,
+      lagMs: Number(params.get("lag")) || undefined,
     },
-    nameCell
+    nameCell,
   );
   ghostRefresh = ghost.refresh;
   ghostShow = ghost.show;
 
   // `disconnected` wins over `catching up`, which wins over `ghost view` and `live`.
   const statusOf = (view: ReturnType<typeof session.view>): ShellStatus =>
-    session.connection() === 'reconnecting'
-      ? 'disconnected'
-      : view.freshness === 'catchingUp'
-        ? 'catchingUp'
-        : view.mode === 'lookingBack'
-          ? 'ghost'
-          : 'live';
+    session.connection() === "reconnecting"
+      ? "disconnected"
+      : view.freshness === "catchingUp"
+        ? "catchingUp"
+        : view.mode === "lookingBack"
+          ? "ghost"
+          : "live";
   let namedFrom: unknown;
   let chatDrawn = false;
   let drawnChat: unknown;
+  let drawnAt: number | undefined;
+  let drawnEntries: unknown;
   const renderView = () => {
     const view = session.view();
     const result = view.shown?.result;
-    const chat = result?.status === 'ok' ? result.state.chat : undefined;
-    if (!chatDrawn || chat !== drawnChat) {
+    const chat = result?.status === "ok" ? result.state.chat : undefined;
+    const entries = timelines.viewed();
+    const at = view.shown?.tick;
+    if (
+      !chatDrawn ||
+      chat !== drawnChat ||
+      at !== drawnAt ||
+      entries !== drawnEntries
+    ) {
       chatDrawn = true;
       drawnChat = chat;
-      renderConversation(shell.conversation, chat);
+      drawnAt = at;
+      drawnEntries = entries;
+      renderConversation(shell.conversation, chat, {
+        promptTicks: promptTicks(entries),
+        at,
+        goto: (tick) => session.focus.goto(view.branchId, tick),
+      });
     }
     if (result !== namedFrom) {
       namedFrom = result;
@@ -343,12 +359,12 @@ if (app) {
     const from = view.lookingBackFromTip;
     shell.setStatus(
       statusOf(view),
-      view.mode === 'lookingBack' && from !== undefined
-        ? timelines.own(session.activeBranchId()).filter(e => e.tick > from)
+      view.mode === "lookingBack" && from !== undefined
+        ? timelines.own(session.activeBranchId()).filter((e) => e.tick > from)
             .length
-        : 0
+        : 0,
     );
-    if (result && result.status === 'ok') {
+    if (result && result.status === "ok") {
       shell.setNotebook(result.state.notebook.path);
     }
   };
@@ -359,7 +375,7 @@ if (app) {
       busy: session.switching(),
       problem: problem
         ? { text: problem, onDismiss: () => session.dismissProblem() }
-        : undefined
+        : undefined,
     });
   };
   session.subscribe(renderView);
@@ -378,7 +394,7 @@ if (app) {
     if (instanceId) {
       void client
         .candidates({ notebookId: explorationId })
-        .then(r => {
+        .then((r) => {
           if (bindInstance === instanceId) {
             shell.setBind(r.candidates.length > 0);
           }
@@ -401,16 +417,16 @@ if (app) {
   };
   void timelines.sync().then(() => {
     showEntries();
-    const select = Number(params.get('select'));
-    const entry = timelines.viewed().find(e => e.tick === select);
+    const select = Number(params.get("select"));
+    const entry = timelines.viewed().find((e) => e.tick === select);
     if (entry) {
       session.focus.select({
         firstTick: entry.tick,
         lastTick: entry.tick,
-        kind: entry.kind
+        kind: entry.kind,
       });
     }
-    const tick = Number(params.get('tick'));
+    const tick = Number(params.get("tick"));
     if (tick > 0) {
       session.focus.goto(session.view().branchId, tick);
     }

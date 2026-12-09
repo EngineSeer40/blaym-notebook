@@ -15,6 +15,8 @@ export interface ContextEntry {
   confidence: AuthorConfidence | null;
   cellId: string | null;
   runId: string | null;
+  /** The chat turn the entry belongs to (the prompt's message id), when it has one. */
+  chatTurnId?: string | null;
   /** The cell's place in the notebook's cell order and the cell count, when the answer has them. */
   cellIndex?: number | null;
   cellCount?: number;
@@ -29,6 +31,7 @@ export function entryAt(index: TimelineIndexResponse, i: number): ContextEntry {
     confidence: index.confidences[i],
     cellId: index.cellIds[i],
     runId: index.runIds[i],
+    ...(index.chatTurnIds ? { chatTurnId: index.chatTurnIds[i] } : {}),
     ...(index.cellIndexes && index.cellCounts
       ? {
           cellIndex: index.cellIndexes[i],

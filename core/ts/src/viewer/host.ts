@@ -109,6 +109,10 @@ export interface SwitchAnswer {
   reason?: string;
 }
 
+/** Why switching fails when no host can switch the notebook. Names no editor. */
+export const SWITCH_UNAVAILABLE =
+  'Switching branches is not available in this window';
+
 /**
  * Asks the page that embedded or opened this one to switch the notebook to a
  * branch (`blaym:switch {branchId}`) and waits for `{status, reason?}`. With no
@@ -124,7 +128,7 @@ export function requestSwitch(
   if (!peer) {
     return Promise.resolve({
       status: 'failed',
-      reason: 'Switching branches needs JupyterLab; it is not available here'
+      reason: SWITCH_UNAVAILABLE
     });
   }
   const origin = window.location.origin;

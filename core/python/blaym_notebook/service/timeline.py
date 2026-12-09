@@ -30,6 +30,7 @@ _BY_TYPE = {
     "outputs_cleared": "other",
     "notebook_renamed": "other",
     "notebook_copied": "other",
+    "author_noted": "other",  # the note itself shows nothing; its author goes to its target
 }
 _RUN_END = {"ok": "run_ok", "error": "run_error", "interrupted": "run_interrupted"}
 _OUTPUT_KIND = {"chart_text": "chart", "table_columns": "table"}
@@ -55,13 +56,17 @@ def kind_of(event) -> str:
     return _BY_TYPE.get(t, "other")
 
 
-def entry_of(event) -> tuple:
-    """`(tick, wallTimeMs, kind, author, confidence, cellId, runId)` for one event."""
+def entry_of(event, attributed: tuple | None = None) -> tuple:
+    """`(tick, wallTimeMs, kind, author, confidence, cellId, runId)` for one event.
+    `attributed`: the `(author, confidence)` a note gives it (`attribution.resolve_authors`)."""
     links = event.links
     cell = getattr(event.payload, "cellId", None) or (links.cellId if links else None)
     run = getattr(event.payload, "runId", None) or (links.runId if links else None)
-    author = _value(event.authorHint) if event.authorHint is not None else "unknown"
-    conf = _value(event.authorConfidence) if event.authorConfidence is not None else None
+    if attributed is not None:
+        author, conf = attributed
+    else:
+        author = _value(event.authorHint) if event.authorHint is not None else "unknown"
+        conf = _value(event.authorConfidence) if event.authorConfidence is not None else None
     return event.tick, event.wallTimeMs, kind_of(event), author, conf, cell, run
 
 

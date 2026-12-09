@@ -37,11 +37,23 @@ export interface NotebookView {
 }
 
 export type AuthorKind = 'ai' | 'person';
+/** What an AI edit wrote: the cell's whole code after it, or the text it inserted. */
+export type AuthorContent = { code: string } | { inserted: string };
 export interface AuthorSignal {
   kind: AuthorKind;
   confidence: 'known' | 'guess';
   atMs: number;
   cellId?: string;
+  /** For an AI edit, what it wrote; an AI signal marks only the edit that wrote it. */
+  content?: AuthorContent;
+  /** Something the AI did to a cell (the signal's cell; none for `added`), noted as it happens. Separate from `content`. */
+  action?: AuthorAction;
+}
+
+/** What the AI did: ran a cell, added one (with its code) or removed one. */
+export interface AuthorAction {
+  kind: 'ran' | 'added' | 'removed';
+  code?: string;
 }
 
 export interface AuthorSignals {

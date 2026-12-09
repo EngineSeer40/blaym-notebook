@@ -5,12 +5,24 @@ import type {
   Disposer
 } from 'blaym-notebook-core';
 
+/** A command that ran, as JupyterLab's `commandExecuted` reports it. */
+export interface ExecutedLike {
+  id: string;
+  args?: Readonly<Record<string, unknown>>;
+}
+
 /** The part of JupyterLab's command registry the signals need. */
 export interface CommandsLike {
   commandExecuted: {
-    connect(cb: (sender: unknown, args: { id: string }) => void): unknown;
-    disconnect(cb: (sender: unknown, args: { id: string }) => void): unknown;
+    connect(cb: (sender: unknown, args: ExecutedLike) => void): unknown;
+    disconnect(cb: (sender: unknown, args: ExecutedLike) => void): unknown;
   };
+}
+
+/** Ghost text of an inline suggestion: the provider that offered it and its text. */
+export interface Ghost {
+  provider: string;
+  text: string;
 }
 
 export interface SignalDeps {
@@ -20,8 +32,8 @@ export interface SignalDeps {
   clock: Clock;
   /** The id of the cell being edited right now (the active cell of the current notebook), if any. */
   activeCellId: () => string | undefined;
-  /** The provider named on the ghost text most recently seen on screen, if any. */
-  lastProvider: () => string | undefined;
+  /** The ghost text most recently seen on screen, if any (it is gone by the time accept runs). */
+  lastGhost: () => Ghost | undefined;
   /** Whether an inline completion provider is an AI one; default: its id names AI. */
   isAiProvider?: (providerId: string) => boolean;
 }
@@ -32,6 +44,13 @@ const TYPING_INPUT =
 const TYPING_THROTTLE_MS = 200;
 
 const AI_COMMANDS = 'jupyterlab-ai-commands:';
+const SET_CELL_CONTENT = 'jupyterlab-ai-commands:set-cell-content';
+/** AI tool commands that are noted as an action on a cell, and the action each is. */
+const NOTED: Readonly<Record<string, 'ran' | 'added' | 'removed'>> = {
+  'jupyterlab-ai-commands:run-cell': 'ran',
+  'jupyterlab-ai-commands:add-cell': 'added',
+  'jupyterlab-ai-commands:delete-cell': 'removed'
+};
 const INLINE_ACCEPT = 'inline-completer:accept';
 
 /** Provider ids that name an AI (for example `jupyter-ai:...`); any other provider is left unmarked. */
@@ -39,30 +58,65 @@ export function defaultIsAiProvider(id: string): boolean {
   return /jupyter[-_]?ai|(^|[^a-z])(ai|llm)([^a-z]|$)/i.test(id);
 }
 
+/** A string argument of a command, if it has one. */
+function arg(e: ExecutedLike, name: string): string | undefined {
+  const v = e.args?.[name];
+  return typeof v === 'string' ? v : undefined;
+}
+
 /**
- * Author signals for JupyterLab: the AI tool commands, and accepting an inline
- * suggestion from an AI provider. The command runs in the tab that made the edit.
- * Anything else (a person typing, a provider that is not AI) sends no signal.
+ * Author signals for JupyterLab, with what the AI wrote so the core can find
+ * the edit: an AI tool command gives the cell from its arguments, and
+ * `set-cell-content` the cell's whole new code; accepting an inline suggestion
+ * from an AI provider gives the active cell and the ghost text it inserted.
+ * The command runs in the tab that made the edit. Typing sends a person signal;
+ * anything else (a provider that is not AI, other commands) sends none.
  */
 export function createSignalsFor(d: SignalDeps): AuthorSignals {
   const isAi = d.isAiProvider ?? defaultIsAiProvider;
+  const aiSignal = (e: ExecutedLike): AuthorSignal | undefined => {
+    const atMs = d.clock.nowMs();
+    if (e.id.startsWith(AI_COMMANDS)) {
+      const code = e.id === SET_CELL_CONTENT ? arg(e, 'content') : undefined;
+      const kind = NOTED[e.id];
+      if (kind === 'added') {
+        // the new cell has no id yet: its content is how it is found
+        const added = arg(e, 'content');
+        return added
+          ? {
+              kind: 'ai',
+              confidence: 'known',
+              atMs,
+              action: { kind, code: added }
+            }
+          : undefined;
+      }
+      return {
+        kind: 'ai',
+        confidence: 'known',
+        atMs,
+        cellId: arg(e, 'cellId'),
+        ...(kind === undefined ? {} : { action: { kind } }),
+        ...(code === undefined ? {} : { content: { code } })
+      };
+    }
+    const ghost = e.id === INLINE_ACCEPT ? d.lastGhost() : undefined;
+    if (ghost === undefined || !isAi(ghost.provider)) {
+      return undefined;
+    }
+    return {
+      kind: 'ai',
+      confidence: 'known',
+      atMs,
+      cellId: d.activeCellId(),
+      ...(ghost.text === '' ? {} : { content: { inserted: ghost.text } })
+    };
+  };
   return {
     onSignal(cb): Disposer {
-      const handler = (_: unknown, args: { id: string }): void => {
-        let ai = false;
-        if (args.id.startsWith(AI_COMMANDS)) {
-          ai = true;
-        } else if (args.id === INLINE_ACCEPT) {
-          const p = d.lastProvider();
-          ai = p !== undefined && isAi(p);
-        }
-        if (ai) {
-          const s: AuthorSignal = {
-            kind: 'ai',
-            confidence: 'known',
-            atMs: d.clock.nowMs(),
-            cellId: d.activeCellId()
-          };
+      const handler = (_: unknown, e: ExecutedLike): void => {
+        const s = aiSignal(e);
+        if (s) {
           cb(s);
         }
       };
@@ -94,22 +148,34 @@ interface AppLike {
   shell: { currentWidget?: unknown };
 }
 
-/** Wires the signals to the real page: the active cell and the ghost-text provider are read from the DOM and the shell. */
+/** The text a ghost element shows; its line breaks are `<br>` elements. */
+function ghostText(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return node.nodeValue ?? '';
+  }
+  if (node.nodeName === 'BR') {
+    return '\n';
+  }
+  return Array.from(node.childNodes).map(ghostText).join('');
+}
+
+/** Wires the signals to the real page: the active cell and the ghost text with its provider are read from the DOM and the shell. */
 export function createSignals(app?: AppLike): AuthorSignals | undefined {
   if (!app || typeof document === 'undefined') {
     return undefined;
   }
-  let provider: { id: string; at: number } | undefined;
+  let ghost: (Ghost & { at: number }) | undefined;
   const look = (): void => {
     const el = document.querySelector('[data-provided-by]');
-    const id = el?.getAttribute('data-provided-by');
-    if (id) {
-      provider = { id, at: Date.now() };
+    const provider = el?.getAttribute('data-provided-by');
+    if (el && provider) {
+      ghost = { provider, text: ghostText(el), at: Date.now() };
     }
   };
   new MutationObserver(look).observe(document.body, {
     subtree: true,
     childList: true,
+    characterData: true,
     attributes: true,
     attributeFilter: ['data-provided-by']
   });
@@ -131,7 +197,7 @@ export function createSignals(app?: AppLike): AuthorSignals | undefined {
         { content?: { activeCell?: { model?: { id?: string } } } } | undefined;
       return w?.content?.activeCell?.model?.id || undefined;
     },
-    lastProvider: () =>
-      provider && Date.now() - provider.at < 10000 ? provider.id : undefined
+    lastGhost: () =>
+      ghost && Date.now() - ghost.at < 10000 ? ghost : undefined
   });
 }

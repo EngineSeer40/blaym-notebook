@@ -111,6 +111,8 @@ from blaym_notebook.ports.events import (
 from blaym_notebook.privacy.redact import redact, redact_event
 
 from . import export
+from .attribution import resolve_authors
+from .turns import resolve_turns
 from .auth import Unauthorized
 from .blobrefs import is_inline, items_of
 from .hydrate import HydratedRebuilder
@@ -523,6 +525,11 @@ class Service:
         event = redact_event(original)
         if event.type in ("chat_message_added", "chat_message_updated"):
             event.payload.body = truncate_body(event.payload.body, self._chat_max)
+            for call in event.payload.toolCalls or []:
+                if call.code is not None:
+                    call.code = truncate_body(call.code, self._chat_max)
+                if call.output is not None:
+                    call.output = truncate_body(call.output, self._chat_max)
         for before, after in zip(items_of(original), items_of(event)):
             if after.searchText is not None:
                 after.searchText = cut_text(after.searchText, self._index_bytes)
@@ -833,7 +840,9 @@ class Service:
         limit = min(request.limit or TIMELINE_MAX, TIMELINE_MAX)
         line = self._line(credential, request.explorationId, request.branchId)
         events, next_tick = self._window(line, request.fromTick, request.toTick, limit)
-        rows = [entry_of(ev) for ev in events]
+        attributed = resolve_authors(line)  # the whole line: a note may sit outside the window
+        turns = resolve_turns(line, attributed)
+        rows = [entry_of(ev, attributed.get(ev.tick)) for ev in events]
         cols = list(zip(*rows)) if rows else [()] * 7
         ticks, times, kinds, authors, confs, cells, runs = (list(c) for c in cols)
         fold, positions = CellFold(), {}  # fold the whole line, from its start; emit only the window
@@ -846,6 +855,7 @@ class Service:
             "apiVersion": 1, "ticks": ticks, "timesMs": times, "kinds": kinds, "authors": authors,
             "confidences": confs, "cellIds": cells, "runIds": runs,
             "cellIndexes": [i for i, _ in placed], "cellCounts": [n for _, n in placed], "truncated": next_tick is not None,
+            **({"chatTurnIds": [turns.get(t) for t in ticks]} if turns else {}),
             **({"nextTick": next_tick} if next_tick is not None else {})})
 
     def events_between(self, credential: Any, request: EventsBetweenRequest) -> EventsBetweenResponse:

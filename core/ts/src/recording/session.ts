@@ -8,6 +8,7 @@ import type {
 import { alignCells } from './align';
 import type { TipCell } from './align';
 import { AuthorMarker } from './author';
+import { authorNote } from './notes';
 import { EventBuilder } from './builder';
 import { GapKeeper } from './gaps';
 import { Heartbeat } from './heartbeat';
@@ -267,13 +268,25 @@ export class RecorderSession {
       policy: d.policy
     });
     this.builder = builder;
-    const marker = d.signals
+    const signals = d.signals;
+    const marker = signals
       ? new AuthorMarker({
-          signals: d.signals,
+          // signals carry the editor's cell id; the marker matches Blaym ids
+          signals: {
+            onSignal: cb =>
+              signals.onSignal(s =>
+                cb(
+                  s.cellId === undefined
+                    ? s
+                    : { ...s, cellId: this.identity.blaymId(s.cellId) }
+                )
+              )
+          },
           clock: d.clock,
-          scheduler: d.scheduler,
-          boundary: id =>
-            id ? this.grouper?.boundary(id) : this.grouper?.flushAll()
+          expect: (id, content, mark) =>
+            this.grouper?.expect(id, content, mark),
+          note: (action, id, mark, atMs) =>
+            this.queue(authorNote(action, id, atMs), mark)
         })
       : undefined;
     if (marker) {

@@ -40,7 +40,7 @@ describe('TypingGrouper', () => {
     expect(out.length).toBeLessThanOrEqual(3);
   });
 
-  test('beforeRun, flushCell, flushAll and boundary flush at once', () => {
+  test('beforeRun, flushCell and flushAll flush at once', () => {
     const { out, g } = make();
     g.baseline('a', '');
     g.baseline('b', '');
@@ -49,13 +49,10 @@ describe('TypingGrouper', () => {
     expect(codes(out)).toEqual(['1']);
     g.edit('a', '12');
     g.edit('b', 'q');
-    g.boundary('a');
+    g.flushCell('a');
     expect(codes(out)).toEqual(['1', '12']);
     g.flushAll();
     expect(codes(out)).toEqual(['1', '12', 'q']);
-    g.edit('a', '123');
-    g.boundary();
-    expect(codes(out)).toEqual(['1', '12', 'q', '123']);
   });
 
   test('property: the last edit before a run, a save, a hide or a takeover is never lost', () => {

@@ -6,6 +6,7 @@ import type {
 } from 'blaym-notebook-types';
 import { chip } from '../context';
 import { SHOW_AUTHORS, UNKNOWN_AUTHOR } from '../authors';
+import { promptLink } from '../turns';
 import type { CellAuthor } from '../authors';
 import { latestOutputs } from '../diff';
 import type { CellMark, LineOp } from '../diff';
@@ -326,11 +327,8 @@ export function updateCard(
   if (SHOW_AUTHORS) {
     side.append(whoChip);
   }
-  if (who.author === 'ai' && who.chatTurnId) {
-    const prompt = el('button', 'bv-link bv-prompt-link', 'prompt ↗');
-    prompt.type = 'button';
-    prompt.title = 'The prompt that made this change';
-    side.append(prompt);
+  if (who.author === 'ai' && who.chatTurnId && input.onPrompt) {
+    side.append(promptLink(who.chatTurnId, input.onPrompt));
   }
   if (run) {
     side.append(runStatus(run));

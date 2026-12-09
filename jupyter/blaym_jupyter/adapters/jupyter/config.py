@@ -32,6 +32,7 @@ class BlaymConfig(Configurable):
     run_link_max_wait_ms = Int(30_000, help="The same wait while a browser is known to be alive.").tag(config=True)
     alive_window_ms = Int(90_000, help="A recorder instance heard within this window is alive.").tag(config=True)
     reply_grace_ms = Int(10_000, help="How long output is accepted after a run's reply.").tag(config=True)
+    chat_debounce_ms = Int(300, help="How long after a chat file changes it is read (short, so a prompt is stored before the changes it causes).").tag(config=True)
     max_queued_events = Int(1_000, help="Bound on events queued for writing.").tag(config=True)
     max_pending_blob_mb = Int(64, help="Bound on blob bytes queued for writing, in MB.").tag(config=True)
     max_held_messages = Int(1_000, help="Bound on kernel messages held for a run that waits for its code.").tag(config=True)

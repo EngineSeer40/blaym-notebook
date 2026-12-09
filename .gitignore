@@ -156,3 +156,4 @@ core/ts/scripts/build-harness.js
 core/python/blaym_notebook/testing/viewer_fixtures.py
 fixtures/viewer/
 /scripts/
+.venv-ai/

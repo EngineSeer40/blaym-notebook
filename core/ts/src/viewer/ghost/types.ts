@@ -40,6 +40,8 @@ export interface GhostInput {
   onBackToNow?: () => void;
   /** Calm notes over the cells: a restart, a gap, a change from outside. */
   banners?: readonly EdgeNote[];
+  /** "prompt ↗": move to the prompt of the turn that made a cell's change. */
+  onPrompt?: (turnId: string) => void;
   /** The same cell names the Changes rows use, shown small beside `In [n]`. */
   cellName?: CellNamer;
   /** A quick frame: the code to show per cell (typing in), and no author chips. */

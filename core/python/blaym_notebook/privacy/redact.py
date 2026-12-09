@@ -300,6 +300,13 @@ def _redact_payload(kind: str, p: Any) -> None:
         _item(p.item)
     elif kind in ("chat_message_added", "chat_message_updated"):
         p.body = redact(p.body)[0]
+        for call in p.toolCalls or []:
+            if call.code is not None:
+                call.code = redact(call.code)[0]  # the same call as cell code, so later matching holds
+            if call.output is not None:
+                call.output = redact(call.output)[0]
+    elif kind == "author_noted" and p.code is not None:
+        p.code = redact(p.code)[0]  # hidden as the added cell's code is, so the two still match
 
 
 def redact_event(event: Any) -> Any:

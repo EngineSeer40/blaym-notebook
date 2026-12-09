@@ -122,7 +122,7 @@ class Scenario:
         """A recovery snapshot after a gap (same event as `start`)."""
         return self.start(cells=cells, path=path)
 
-    def insert(self, cell_id, code="", index=None, cell_type="code", outputs=None):
+    def insert(self, cell_id, code="", index=None, cell_type="code", outputs=None, author=None):
         """`outputs`: previews of a pasted cell's outputs (no run)."""
         revs = self._current_revisions()
         index = len(revs) if index is None else index
@@ -131,7 +131,7 @@ class Scenario:
                    "code": code, "revision": 1}
         if outputs:
             payload["outputs"] = [output_item(t) for t in outputs]
-        return self._emit("cell_inserted", payload, revs=revs)
+        return self._emit("cell_inserted", payload, revs=revs, **({"authorHint": author} if author else {}))
 
     def delete(self, cell_id):
         revs = self._current_revisions()
@@ -151,12 +151,13 @@ class Scenario:
         return self._emit("cell_outputs_cleared", {"cellId": cell_id},
                           revs=self._current_revisions())
 
-    def edit(self, cell_id, code, revision=None):
+    def edit(self, cell_id, code, revision=None, author=None):
         revs = self._current_revisions()
         revision = revs.get(cell_id, 0) + 1 if revision is None else revision
         revs[cell_id] = revision
         return self._emit("cell_source_changed", {
-            "cellId": cell_id, "code": code, "revision": revision}, revs=revs)
+            "cellId": cell_id, "code": code, "revision": revision}, revs=revs,
+            **({"authorHint": author} if author else {}))
 
     def cell_metadata(self, cell_id, metadata):
         return self._emit("cell_metadata_changed", {"cellId": cell_id, "metadata": metadata},
@@ -219,6 +220,16 @@ class Scenario:
             "runId": run_id, "cellId": self._run_cell[run_id], "wait": wait},
             revs=self._current_revisions())
 
+    def note(self, action, cell_id=None, code=None, author="ai", confidence="known"):
+        """An `author_noted`: who did `action` (`ran`, `added`, `removed`) to a cell."""
+        payload = {"action": action}
+        if cell_id is not None:
+            payload["cellId"] = cell_id
+        if code is not None:
+            payload["code"] = code
+        return self._emit("author_noted", payload, revs=self._current_revisions(),
+                          authorHint=author, authorConfidence=confidence)
+
     # -- kernel, chat, gaps -----------------------------------------------------
 
     def kernel_start(self, kernel_id="kernel-1"):
@@ -231,14 +242,21 @@ class Scenario:
                           revs=self._current_revisions())
 
     def chat(self, message_id, body, sender="user-1", kind="person", chat_time_ms=0,
-             source="jupyter-ai"):
-        return self._emit("chat_message_added", {
-            "chatSource": source, "messageId": message_id, "sender": sender, "senderKind": kind,
-            "body": body, "chatTimeMs": chat_time_ms}, revs=self._current_revisions())
+             source="jupyter-ai", turn=None, tool_calls=None):
+        """`turn`: the `links.chatTurnId` the reader stamps; `tool_calls`: neutral tool-call dicts."""
+        payload = {"chatSource": source, "messageId": message_id, "sender": sender, "senderKind": kind,
+                   "body": body, "chatTimeMs": chat_time_ms}
+        if tool_calls is not None:
+            payload["toolCalls"] = tool_calls
+        extra = {"links": {"chatTurnId": turn}} if turn else {}
+        return self._emit("chat_message_added", payload, revs=self._current_revisions(), **extra)
 
-    def chat_update(self, message_id, body, source="jupyter-ai"):
-        return self._emit("chat_message_updated", {"chatSource": source, "messageId": message_id, "body": body},
-                          revs=self._current_revisions())
+    def chat_update(self, message_id, body, source="jupyter-ai", turn=None, tool_calls=None):
+        payload = {"chatSource": source, "messageId": message_id, "body": body}
+        if tool_calls is not None:
+            payload["toolCalls"] = tool_calls
+        extra = {"links": {"chatTurnId": turn}} if turn else {}
+        return self._emit("chat_message_updated", payload, revs=self._current_revisions(), **extra)
 
     def gap_start(self, gap_id="gap-1", source="browser", reason="no_client"):
         return self._emit("recording_gap_started", {

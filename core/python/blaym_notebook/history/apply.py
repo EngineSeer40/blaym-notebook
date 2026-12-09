@@ -397,6 +397,8 @@ def _chat_added(s, ev):
             body=p.body,
             chatTimeMs=p.chatTimeMs,
             agentSessionId=p.agentSessionId,
+            conversationId=p.conversationId,
+            toolCalls=p.toolCalls,
             addedTick=ev.tick,
         )
     )
@@ -407,12 +409,18 @@ def _chat_updated(s, ev):
     for m in s.chat:
         if m.chatSource == p.chatSource and m.messageId == p.messageId:
             m.body = p.body
+            if p.toolCalls is not None:
+                m.toolCalls = p.toolCalls
             return
     raise _bad(ev, "unknown_message", f"chat_message_updated for unknown message {p.chatSource}/{p.messageId}")
 
 
 def _branch_point(s, ev):
     return None  # the position moves to the new branch; the state is the parent's
+
+
+def _author_noted(s, ev):
+    return None  # who did an action; read by the service's timeline, changes no notebook state
 
 
 def _gap_started(s, ev):
@@ -455,6 +463,7 @@ _HANDLERS: dict[str, Callable] = {
     "chat_message_added": _chat_added,
     "chat_message_updated": _chat_updated,
     "branch_point_created": _branch_point,
+    "author_noted": _author_noted,
     "recording_gap_started": _gap_started,
     "recording_gap_ended": _gap_ended,
 }

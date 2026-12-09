@@ -409,6 +409,31 @@ body {
   gap: 8px;
 }
 
+.bv-chat-head .bv-chat-go,
+.bv-chat-step {
+  opacity: 1;
+}
+
+.bv-chat-head .bv-chat-go {
+  margin-left: auto;
+}
+
+.bv-chat-step:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.bv-chat-steps {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.bv-chat-call {
+  margin-top: 4px;
+  font-size: 11px;
+}
+
 .bv-chat-text {
   margin-top: 4px;
   white-space: pre-wrap;

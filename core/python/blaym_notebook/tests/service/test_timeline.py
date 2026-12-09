@@ -78,3 +78,30 @@ def test_cell_positions_fold_across_snapshot_insert_move_delete():
     windowed = rig.service.timeline_index(
         TOKEN, TimelineIndexRequest(explorationId=rig.exp, branchId=rig.root, fromTick=3, toTick=4))
     assert pos(windowed) == [(2, 3), (0, 3)]
+
+
+def test_noted_runs_and_added_cells_take_the_notes_author_in_either_order():
+    rig = Rig()
+    s = Scenario()
+    secret = 'api_key = "sk-abcdefghijklmnopqrstuvwxyz0123456789"'
+    s.start(cells=[("c1", "x = 1"), ("c2", "y = 2")])
+    s.note("ran", cell_id="c1")
+    s.run("c1")  # the note arrived first
+    s.run("c2")
+    s.note("ran", cell_id="c2")  # the run was stored before its note
+    s.note("added", code=secret)
+    s.insert("c3", secret)  # matched by its code, hidden the same way in both
+    s.run("c1")  # no note
+    replay(rig, s.events)
+    got = rig.service.timeline_index(TOKEN, TimelineIndexRequest(explorationId=rig.exp, branchId=rig.root))
+    row = dict(zip(ticks_of(got), zip(got.kinds, got.authors, got.confidences)))
+
+    def said(tick):
+        kind, author, conf = row[tick]
+        return kind.value, author.value, conf and conf.value
+
+    assert [said(t) for t in (3, 4, 7, 8)] == [
+        ("run_started", "ai", "known"), ("run_started", "ai", "known"),
+        ("insert", "ai", "known"), ("run_started", "unknown", None)]
+    assert said(2)[0] == said(5)[0] == said(6)[0] == "other"
+    assert "sk-" not in rig.stored()[5].payload.code

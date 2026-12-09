@@ -15,6 +15,7 @@ def install(server_app):
     from blaym_jupyter.routes import setup_route_handlers
 
     from .config import BlaymConfig
+    from .chat import install_chat_watcher
     from .contents import install_contents_listener
     from .files import install_file_watcher
     from .host import BlaymHost
@@ -30,6 +31,7 @@ def install(server_app):
     server_app.web_app.settings[KERNELS_KEY] = kernels
     install_contents_listener(server_app, host, kernels)
     watcher = install_file_watcher(server_app, host)
+    chats = install_chat_watcher(server_app, host)
 
     original = server_app.cleanup_kernels
 
@@ -45,6 +47,7 @@ def install(server_app):
             finally:
                 try:
                     watcher.close()
+                    chats.close()
                 finally:
                     host.close()
 
