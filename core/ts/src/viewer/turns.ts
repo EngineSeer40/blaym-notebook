@@ -3,6 +3,7 @@
  * its prompt and what follows up to the next prompt; the prompt's entry carries
  * its own turn id (the prompt's message id), so the turn's moment is that entry.
  */
+import type { ChatMessageState } from "blaym-notebook-types";
 import type { ContextEntry } from "./context";
 import { el } from "./dom";
 
@@ -45,4 +46,102 @@ export function promptLink(
     onPrompt(turnId);
   });
   return b;
+}
+
+/** A pause this long between the last message and a prompt starts a new Prompt > Code event. */
+export const EVENT_PAUSE_MS = 3 * 60 * 1000;
+
+const CODE_KINDS = new Set(["edit", "insert", "delete", "move", "type", "outside"]);
+const RUN_KINDS = new Set(["run_ok", "run_error", "run_interrupted"]);
+
+/** One Prompt > Code event: the chat up to the code, then the code that followed. */
+export interface PromptEvent {
+  /** The turn ids (prompt message ids) it holds, in order. */
+  turnIds: string[];
+  /** Its first prompt's moment. */
+  firstTick: number;
+  /** The event's last entry (before a pause in the code, or the next prompt). */
+  lastTick: number;
+  /** Prompts and replies in order, without tool calls. */
+  chat: Omit<ChatMessageState, "toolCalls">[];
+  /** The code changes and finished runs in the range, each entry with its author. */
+  code: ContextEntry[];
+  counts: { messages: number; cellsChanged: number; runs: number; failedRuns: number };
+}
+
+/**
+ * The Prompt > Code events of a line, from its timeline entries (in tick order) and
+ * the chat as it stood at the line's last moment. A prompt starts a new event when code
+ * was changed or run since the current event's first prompt, or when `EVENT_PAUSE_MS` or
+ * more passed since the last message. An event's code ends at a pause: a change or run
+ * `EVENT_PAUSE_MS` or more after the event's previous entry, and everything after it up
+ * to the next prompt, is in no event (it stays in Changes). Display grouping only.
+ */
+export function promptEvents(
+  entries: readonly ContextEntry[],
+  chat: readonly ChatMessageState[],
+): PromptEvent[] {
+  const groups: ContextEntry[][] = [];
+  let lastMessageMs = 0;
+  let codeSeen = false;
+  let closed = false; // a pause in the code ended the current event
+  let prevMs = 0;
+  const startMs = new Map<string, number>(); // run id -> its run_started time
+  for (const e of entries) {
+    if (e.kind === "chat_prompt") {
+      if (
+        groups.length === 0 ||
+        codeSeen ||
+        e.timeMs - lastMessageMs >= EVENT_PAUSE_MS
+      ) {
+        groups.push([]);
+        codeSeen = false;
+        closed = false;
+      }
+    }
+    if (groups.length === 0) continue;
+    if (e.runId && e.kind === "run_started") startMs.set(e.runId, e.timeMs);
+    if (closed && e.kind !== "chat_prompt") continue;
+    if (
+      e.kind !== "chat_prompt" &&
+      (CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind) || e.kind === "run_started")
+    ) {
+      // A run's start is timed like a change; its end from its start, so a long run stays in.
+      const from = (RUN_KINDS.has(e.kind) && e.runId && startMs.get(e.runId)) || prevMs;
+      if (e.timeMs - from >= EVENT_PAUSE_MS) {
+        closed = true;
+        continue;
+      }
+    }
+    prevMs = e.timeMs;
+    groups[groups.length - 1].push(e);
+    if (e.kind === "chat_prompt" || e.kind === "chat_reply") lastMessageMs = e.timeMs;
+    else if (CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind)) codeSeen = true;
+  }
+  return groups.map((g) => {
+    const firstTick = g[0].tick;
+    const lastTick = g[g.length - 1].tick;
+    const code = g.filter((e) => CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind));
+    const messages = chat
+      .filter((m) => m.addedTick >= firstTick && m.addedTick <= lastTick)
+      .sort((a, b) => a.addedTick - b.addedTick)
+      .map(({ toolCalls: _calls, ...m }) => m);
+    const changes = code.filter((e) => CODE_KINDS.has(e.kind));
+    const runs = code.filter((e) => RUN_KINDS.has(e.kind));
+    return {
+      turnIds: g
+        .filter((e) => e.kind === "chat_prompt" && e.chatTurnId)
+        .map((e) => e.chatTurnId as string),
+      firstTick,
+      lastTick,
+      chat: messages,
+      code,
+      counts: {
+        messages: messages.length,
+        cellsChanged: new Set(changes.map((e) => e.cellId ?? `t${e.tick}`)).size,
+        runs: runs.length,
+        failedRuns: runs.filter((e) => e.kind === "run_error").length,
+      },
+    };
+  });
 }

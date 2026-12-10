@@ -60,7 +60,11 @@ export function createGhost(
     pace?: number;
     lagMs?: number;
   },
-  cellName?: CellNamer
+  cellName?: CellNamer,
+  /** Where "prompt ↗" goes; without it the book moves to the prompt's moment. */
+  openPrompt?: (turnId: string) => void,
+  /** The shell's slot for the "back to now" button. */
+  nowSlot?: HTMLElement
 ): Ghost {
   let entries: readonly ContextEntry[] = [];
   // The code on show per cell, and the cells typing toward a newer version.
@@ -309,11 +313,16 @@ export function createGhost(
           : undefined,
       header,
       onPrompt: turnId => {
+        if (openPrompt) {
+          openPrompt(turnId);
+          return;
+        }
         const at = promptTick(entries, turnId);
         if (at !== undefined) {
           session.focus.goto(view.branchId, at);
         }
       },
+      nowSlot,
       onBackToNow:
         view.mode === 'lookingBack'
           ? () => {

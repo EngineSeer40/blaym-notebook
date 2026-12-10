@@ -21,6 +21,7 @@ import { createChanges } from "./changes";
 import type { VersionMode } from "./modes";
 import { createTree } from "./tree";
 import { createSearch } from "./search";
+import { wirePrompts } from "./prompts";
 import { createBranchControl } from "./branches";
 import { cellName } from "./cellname";
 import { renderConversation } from "./conversation";
@@ -195,23 +196,20 @@ if (app) {
     shell.setDiffInNotebook(on);
     ghostRefresh();
   });
+  const showInNotebook = () => {
+    if (!diffInNotebook) {
+      diffInNotebook = true;
+      remember({ diff: true });
+      shell.setDiffInNotebook(true);
+    }
+    ghostShow();
+  };
   const changesList = createChanges(
     shell.changes,
     session,
     versionMode,
     nameCell,
-    {
-      cache: baseCache,
-      render: renderOutput,
-      showInNotebook: () => {
-        if (!diffInNotebook) {
-          diffInNotebook = true;
-          remember({ diff: true });
-          shell.setDiffInNotebook(true);
-        }
-        ghostShow();
-      },
-    },
+    { cache: baseCache, render: renderOutput, showInNotebook },
   );
   // `frames=moving` (harness) holds the moving state; `pace` and `lag` tune the typing.
   const frames = createFrames({ hold: params.get("frames") === "moving" });
@@ -232,14 +230,15 @@ if (app) {
   treeView.setMode(versionMode);
   // The view: anything unknown, a remembered `list` included, falls back to changes.
   const isView = (v: unknown): v is PanelView =>
-    v === "changes" || v === "tree";
+    v === "changes" || v === "tree" || v === "prompts";
   // The view shown before a search began, and the one the panel returns to.
-  let before: PanelView = "changes";
+  let before: PanelView = "tree";
   let searching = false;
   const wantView = params.get("view") ?? recall().view;
-  let panelView: PanelView = "changes";
+  let panelView: PanelView = "tree";
   let ghostRefresh: () => void = () => undefined;
   let ghostShow: () => void = () => undefined;
+  let promptsRefresh: () => void = () => undefined;
   const showView = (view: PanelView) => {
     if (view !== "search") {
       before = view;
@@ -248,6 +247,7 @@ if (app) {
     shell.setView(view);
     changesList.refresh();
     treeView.refresh();
+    promptsRefresh();
     ghostRefresh();
   };
   shell.onViewChange((view) => {
@@ -288,13 +288,29 @@ if (app) {
       ? params.get("panel") === "collapsed"
       : !!recall().collapsed,
   );
-  showView(isView(wantView) ? wantView : "changes");
+  // `side=right` (the host's setting, passed in the page address) puts the side panel on the right; no answer, left.
+  shell.setSide(params.get("side") === "right" ? "right" : "left");
+  showView(isView(wantView) ? wantView : "tree");
   // `search=` opens with that query typed (the harness).
   const wantSearch = params.get("search");
   if (wantSearch) {
     shell.setSearch(wantSearch);
     onSearch(wantSearch);
   }
+  const prompts = wirePrompts({
+    shell,
+    session,
+    timelines,
+    cache: baseCache,
+    render: renderOutput,
+    cellName: nameCell,
+    showInNotebook,
+    showView: () => {
+      remember({ view: "prompts" });
+      showView("prompts");
+    },
+  });
+  promptsRefresh = prompts.refresh;
   const ghost = createGhost(
     shell.ghost,
     session,
@@ -302,7 +318,8 @@ if (app) {
     renderOutput,
     {
       cache: baseCache,
-      active: () => panelView === "changes" && diffInNotebook,
+      active: () =>
+        (panelView === "changes" || panelView === "prompts") && diffInNotebook,
     },
     {
       frames,
@@ -311,6 +328,8 @@ if (app) {
       lagMs: Number(params.get("lag")) || undefined,
     },
     nameCell,
+    (turnId) => prompts.open(turnId),
+    shell.nowSlot,
   );
   ghostRefresh = ghost.refresh;
   ghostShow = ghost.show;
@@ -328,6 +347,7 @@ if (app) {
   let chatDrawn = false;
   let drawnChat: unknown;
   let drawnAt: number | undefined;
+  let drawnFocus: number | undefined;
   let drawnEntries: unknown;
   const renderView = () => {
     const view = session.view();
@@ -335,8 +355,11 @@ if (app) {
     const chat = result?.status === "ok" ? result.state.chat : undefined;
     const entries = timelines.viewed();
     const at = view.shown?.tick;
+    const sel = session.focus.get().selected;
+    const focusTick = sel?.kind === "turn" ? sel.firstTick : undefined;
     if (
       !chatDrawn ||
+      focusTick !== drawnFocus ||
       chat !== drawnChat ||
       at !== drawnAt ||
       entries !== drawnEntries
@@ -344,12 +367,14 @@ if (app) {
       chatDrawn = true;
       drawnChat = chat;
       drawnAt = at;
+      drawnFocus = focusTick;
       drawnEntries = entries;
       renderConversation(shell.conversation, chat, {
         promptTicks: promptTicks(entries),
         at,
         goto: (tick) => session.focus.goto(view.branchId, tick),
-      });
+        focusTick,
+      }, shell.conversationBar);
     }
     if (result !== namedFrom) {
       namedFrom = result;
@@ -412,6 +437,7 @@ if (app) {
     const entries = timelines.viewed();
     changesList.setEntries(entries);
     ghost.setEntries(entries);
+    promptsRefresh();
     treeView.update();
     renderView();
   };

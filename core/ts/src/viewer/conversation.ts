@@ -12,6 +12,8 @@ export interface ConversationNav {
   promptTicks: readonly number[];
   at: number | undefined;
   goto(tick: number): void;
+  /** The moment of a selected event's first prompt: that message is marked and scrolled into view. */
+  focusTick?: number;
 }
 
 export const CHAT_PLACEHOLDER = "AI conversation · coming in 0.1.0";
@@ -25,6 +27,7 @@ function time(ms: number): string {
 
 function message(m: ChatMessageState, nav?: ConversationNav): HTMLElement {
   const row = el("div", "bv-chat-message");
+  row.setAttribute("data-tick", String(m.addedTick));
   const head = el("div", "bv-chat-head");
   head.append(
     el(
@@ -52,20 +55,38 @@ function message(m: ChatMessageState, nav?: ConversationNav): HTMLElement {
   return row;
 }
 
-/** The conversation as it stood at the shown moment: the messages, or the placeholder. */
+/** The collapsible bar's parts: the title, and where the previous / next prompt steps go. */
+export interface ConversationBar {
+  title: HTMLElement;
+  steps: HTMLElement;
+}
+
+/**
+ * The conversation as it stood at the shown moment: the messages, or the placeholder.
+ * With a `bar`, the title ("Conversation · N prompts") and the steps go there, not into `target`.
+ */
 export function renderConversation(
   target: HTMLElement,
   chat: readonly ChatMessageState[] | undefined,
   nav?: ConversationNav,
+  bar?: ConversationBar,
 ): void {
   target.replaceChildren();
+  bar?.steps.replaceChildren();
+  if (bar) {
+    const n = nav?.promptTicks.length ?? 0;
+    bar.title.textContent =
+      chat && chat.length > 0
+        ? `Conversation · ${n} ${n === 1 ? "prompt" : "prompts"}`
+        : "Conversation";
+  }
   if (!chat || chat.length === 0) {
     target.append(el("p", "bv-muted bv-chat-placeholder", CHAT_PLACEHOLDER));
     return;
   }
   if (nav) {
     const { prev, next } = neighbours(nav.promptTicks, nav.at);
-    const bar = el("div", "bv-chat-steps");
+    const steps = bar?.steps ?? el("div", "bv-chat-steps");
     for (const [label, tick] of [
       ["‹ previous prompt", prev],
       ["next prompt ›", next],
@@ -76,11 +97,28 @@ export function renderConversation(
       if (tick !== undefined) {
         b.addEventListener("click", () => nav.goto(tick));
       }
-      bar.append(b);
+      if (bar) {
+        // A button inside <summary> must not toggle the bar.
+        b.addEventListener("click", (e) => e.stopPropagation());
+      }
+      steps.append(b);
     }
-    target.append(bar);
+    if (!bar) {
+      target.append(steps);
+    }
   }
+  let focused: HTMLElement | undefined;
   for (const m of chat) {
-    target.append(message(m, nav));
+    const row = message(m, nav);
+    if (
+      nav?.focusTick !== undefined &&
+      m.senderKind === "person" &&
+      m.addedTick === nav.focusTick
+    ) {
+      row.classList.add("bv-chat-focus");
+      focused = row;
+    }
+    target.append(row);
   }
+  focused?.scrollIntoView?.({ block: "nearest" });
 }

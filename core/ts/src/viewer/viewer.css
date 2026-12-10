@@ -1,19 +1,57 @@
-/* Button colours, tuned here. Every viewer button reads these and nothing else. */
+/* Button colours, tuned here. Every viewer button reads these and nothing else.
+   Flat look (2026-12-10): a button has no surface or edge at rest and shows
+   one only under the pointer or when it is on; quiet text at rest. */
 :root {
-  /* Fill of a button at rest. */
-  --bv-btn-surface: color-mix(in srgb, var(--bv-fg) 6%, transparent);
+  /* Fill of a button at rest: none. */
+  --bv-btn-surface: transparent;
   /* Fill of a button under the pointer. */
-  --bv-btn-surface-hover: color-mix(in srgb, var(--bv-fg) 12%, transparent);
-  /* The barely visible edge of a button and of a segmented group. */
-  --bv-btn-edge: color-mix(in srgb, var(--bv-fg) 10%, transparent);
-  /* Text of a button. */
-  --bv-btn-text: var(--bv-fg);
+  --bv-btn-surface-hover: color-mix(in srgb, var(--bv-fg) 10%, transparent);
+  /* The edge of a button and of a segmented group: none at rest. */
+  --bv-btn-edge: transparent;
+  /* Text of a button at rest. */
+  --bv-btn-text: var(--bv-muted);
+  /* Text of a button under the pointer. */
+  --bv-btn-text-hover: var(--bv-fg);
   /* Fill of a button that is on (a pressed switch, an open menu). */
-  --bv-btn-on: color-mix(in srgb, var(--bv-primary) 20%, transparent);
+  --bv-btn-on: color-mix(in srgb, var(--bv-fg) 16%, transparent);
   /* Fill of a button that is on and under the pointer. */
-  --bv-btn-on-hover: color-mix(in srgb, var(--bv-primary) 28%, transparent);
+  --bv-btn-on-hover: color-mix(in srgb, var(--bv-fg) 22%, transparent);
   /* Text of a button that is on. */
-  --bv-btn-on-text: var(--bv-primary);
+  --bv-btn-on-text: var(--bv-fg);
+  /* Width of the side panel in the wide layout, the same for every tab. */
+  --bv-panel-width: 380px;
+  /* Scroll bars: thin, from the theme. */
+  --bv-scroll-track: transparent;
+  --bv-scroll-thumb: color-mix(in srgb, var(--bv-fg) 22%, transparent);
+  --bv-scroll-thumb-hover: color-mix(in srgb, var(--bv-fg) 38%, transparent);
+}
+
+/* One scroll-bar rule for every scrolling region of the viewer. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--bv-scroll-thumb) var(--bv-scroll-track);
+}
+
+*:hover {
+  scrollbar-color: var(--bv-scroll-thumb-hover) var(--bv-scroll-track);
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--bv-scroll-track);
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--bv-scroll-thumb);
+  border-radius: 0;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--bv-scroll-thumb-hover);
 }
 
 body {
@@ -26,15 +64,13 @@ body {
 
 .bv-shell {
   container-type: inline-size;
-  padding: 12px;
+  padding: 0;
   box-sizing: border-box;
 }
 
 .bv-card {
   overflow: hidden;
-  border: 1px solid var(--bv-border);
-  border-radius: calc(var(--bv-radius) * 1.4);
-  background: var(--bv-card);
+  background: var(--bv-bg);
   font-family: var(--bv-font-mono);
 }
 
@@ -43,8 +79,9 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 16px;
+  padding: 4px 12px;
   border-bottom: 1px solid var(--bv-border);
+  background: var(--bv-shade);
 }
 
 .bv-notebook-name {
@@ -111,9 +148,9 @@ body {
 }
 
 .bv-action {
-  padding: 4px 10px;
+  padding: 2px 8px;
   border: 1px solid var(--bv-btn-edge);
-  border-radius: 6px;
+  border-radius: 0;
   background: var(--bv-btn-surface);
   color: var(--bv-btn-text);
   font: inherit;
@@ -129,7 +166,7 @@ body {
 .bv-region {
   padding: 28px 16px;
   border: 1px dashed var(--bv-border);
-  border-radius: var(--bv-radius);
+  border-radius: 0;
   color: var(--bv-muted);
   font-size: 11px;
   text-align: center;
@@ -155,7 +192,7 @@ body {
 
 .bv-tab,
 .bv-collapse {
-  padding: 6px 10px;
+  padding: 5px 10px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
@@ -163,6 +200,12 @@ body {
   font: inherit;
   font-size: 11px;
   cursor: pointer;
+}
+
+.bv-tab:hover:not(:disabled, [aria-selected='true']),
+.bv-collapse:hover {
+  background: var(--bv-btn-surface-hover);
+  color: var(--bv-fg);
 }
 
 .bv-tab[aria-selected='true'] {
@@ -175,8 +218,19 @@ body {
   cursor: default;
 }
 
-.bv-collapse {
+.bv-tab-actions {
+  display: flex;
+  align-items: stretch;
   margin-left: auto;
+}
+
+.bv-now-slot {
+  display: flex;
+  align-items: center;
+}
+
+.bv-now-slot:empty {
+  display: none;
 }
 
 .bv-tab:focus-visible,
@@ -219,8 +273,13 @@ body {
     width: 36px;
   }
 
-  .bv-versions-collapsed .bv-collapse {
+  .bv-versions-collapsed .bv-tab-actions {
+    flex-direction: column;
     margin-left: 0;
+  }
+
+  .bv-versions-collapsed .bv-back-to-now {
+    padding: 2px 4px;
   }
 
   .bv-body {
@@ -250,7 +309,7 @@ body {
 .bv-chip {
   padding: 2px 6px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   color: var(--bv-muted);
   font-size: 10px;
 }
@@ -292,7 +351,7 @@ body {
   gap: 8px;
   margin-bottom: 12px;
   padding: 8px 12px;
-  border-radius: calc(var(--bv-radius) * 0.8);
+  border-radius: 0;
   background: color-mix(in srgb, var(--bv-muted) 14%, transparent);
   color: var(--bv-muted);
   font-size: 11px;
@@ -351,6 +410,7 @@ body {
   height: 280px;
   min-height: 0;
   border-bottom: 1px solid var(--bv-border);
+  background: var(--bv-shade);
 }
 
 /* Stacked: the tabs and tree keep their place; this one region scrolls the rest. */
@@ -379,10 +439,43 @@ body {
 }
 
 .bv-conversation-head {
-  padding: 8px 16px;
-  color: var(--bv-muted);
-  font-size: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  background: var(--bv-shade);
+  color: var(--bv-fg);
+  font-size: 12px;
   cursor: pointer;
+  list-style: none;
+}
+
+.bv-conversation-head::-webkit-details-marker {
+  display: none;
+}
+
+.bv-conversation-chevron {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+
+.bv-conversation[open] > .bv-conversation-head .bv-conversation-chevron {
+  transform: rotate(45deg);
+}
+
+.bv-conversation-title {
+  font-weight: 600;
+}
+
+.bv-conversation-steps {
+  display: flex;
+  gap: 12px;
+  margin-left: auto;
 }
 
 .bv-conversation-body {
@@ -395,7 +488,7 @@ body {
   margin: 0;
   padding: 10px 12px;
   border: 1px dashed var(--bv-border);
-  border-radius: var(--bv-radius);
+  border-radius: 0;
   font-size: 11px;
 }
 
@@ -410,7 +503,7 @@ body {
 }
 
 .bv-chat-head .bv-chat-go,
-.bv-chat-step {
+.bv-conversation .bv-chat-step {
   opacity: 1;
 }
 
@@ -418,7 +511,7 @@ body {
   margin-left: auto;
 }
 
-.bv-chat-step:disabled {
+.bv-conversation .bv-chat-step:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -468,15 +561,20 @@ body {
   }
 
   .bv-versions {
-    width: 380px;
+    width: var(--bv-panel-width);
     height: auto;
     border-right: 1px solid var(--bv-border);
     border-bottom: 0;
   }
 
-  /* The tree needs more room for its text rows than the changes view does. */
-  .bv-versions.bv-versions-tree:not(.bv-versions-collapsed) {
-    width: var(--bv-tree-panel-width, 340px);
+  /* The host's choice (`side=right`): the panel sits at the right edge. */
+  .bv-body.bv-side-right {
+    flex-direction: row-reverse;
+  }
+
+  .bv-side-right .bv-versions {
+    border-right: 0;
+    border-left: 1px solid var(--bv-border);
   }
 
   .bv-main {
@@ -509,27 +607,8 @@ body {
 }
 
 .bv-button {
-  padding: 4px 10px;
+  padding: 2px 8px;
   border: 1px solid var(--bv-btn-edge);
-  border-radius: 6px;
-  background: var(--bv-btn-surface);
-  color: var(--bv-btn-text);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.bv-segmented {
-  display: flex;
-  border: 1px solid var(--bv-btn-edge);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.bv-segment {
-  flex: 1;
-  padding: 4px 10px;
-  border: 0;
   border-radius: 0;
   background: var(--bv-btn-surface);
   color: var(--bv-btn-text);
@@ -538,14 +617,11 @@ body {
   cursor: pointer;
 }
 
-.bv-segment + .bv-segment {
-  border-left: 1px solid var(--bv-btn-edge);
-}
-
 .bv-button:focus-visible,
-.bv-segment:focus-visible,
+.bv-menu-item:focus-visible,
+.bv-icon-btn:focus-visible,
 .bv-action:focus-visible,
-.bv-branch-rename:focus-visible {
+.bv-branch-edit:focus-visible {
   outline: 1px solid var(--bv-primary);
   outline-offset: 1px;
 }
@@ -845,7 +921,7 @@ body {
 .bv-loading-tag {
   padding: 1px 8px;
   border: 1px dashed var(--bv-border);
-  border-radius: 999px;
+  border-radius: 0;
   color: var(--bv-muted);
   font-size: 10px;
 }
@@ -931,7 +1007,7 @@ body {
 
 .bv-gcell {
   border: 1px solid var(--bv-border);
-  border-radius: calc(var(--bv-radius) * 1.2);
+  border-radius: 0;
   background: color-mix(in srgb, var(--bv-bg) 60%, transparent);
   cursor: pointer;
 }
@@ -1068,7 +1144,7 @@ body {
 .bv-out-img {
   align-self: flex-start;
   max-width: 100%;
-  border-radius: calc(var(--bv-radius) * 0.6);
+  border-radius: 0;
   background: var(--bv-fg);
 }
 
@@ -1119,7 +1195,7 @@ body {
 .bv-placeholder {
   padding: 6px 10px;
   border: 1px dashed var(--bv-border);
-  border-radius: calc(var(--bv-radius) * 0.8);
+  border-radius: 0;
 }
 
 /* Markdown and raw cells: plain text, quieter, no card. */
@@ -1189,7 +1265,7 @@ body {
   position: relative;
   margin: 0 -4px;
   padding: 0 4px 0 18px;
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
 }
 
 .bv-line-add {
@@ -1254,7 +1330,7 @@ body {
 .bv-line-changed {
   margin: 0 -4px;
   padding: 0 4px;
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: color-mix(in srgb, var(--bv-changed) 14%, transparent);
 }
 
@@ -1278,12 +1354,17 @@ body {
 
 .bv-tree-btn {
   padding: 2px 8px;
-  border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
-  background: var(--bv-card);
-  color: var(--bv-fg);
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--bv-muted);
   font: inherit;
   cursor: pointer;
+}
+
+.bv-tree-btn:hover:not(:disabled) {
+  background: var(--bv-btn-surface-hover);
+  color: var(--bv-fg);
 }
 
 .bv-tree-btn:focus-visible,
@@ -1445,7 +1526,7 @@ body {
   max-width: 220px;
   padding: 4px 8px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: var(--bv-card);
   color: var(--bv-fg);
   font-size: 10px;
@@ -1461,7 +1542,7 @@ body {
   overflow-y: auto;
   padding: 6px 10px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius);
+  border-radius: 0;
   background: var(--bv-card);
   color: var(--bv-fg);
   font-size: 11px;
@@ -1517,11 +1598,11 @@ body {
 }
 
 .bv-search {
-  flex: 0 1 200px;
+  flex: 0 1 180px;
   min-width: 60px;
   padding: 3px 8px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: transparent;
   color: var(--bv-fg);
   font: inherit;
@@ -1543,7 +1624,7 @@ body {
   width: 160px;
   padding: 2px 6px;
   border: 1px solid var(--bv-primary);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -1611,44 +1692,6 @@ body {
 }
 
 /* S8b: the toolbar under the file name: branch slot, search, grouping, status. */
-.bv-toolbar {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 16px;
-  border-bottom: 1px solid var(--bv-border);
-}
-
-.bv-toolbar-branches {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-}
-
-.bv-toolbar-branches:empty {
-  display: none;
-}
-
-.bv-toolbar .bv-search {
-  flex: 1 1 200px;
-  max-width: 280px;
-}
-
-.bv-toolbar .bv-segmented {
-  flex: none;
-}
-
-.bv-toolbar .bv-segment {
-  white-space: nowrap;
-}
-
-.bv-toolbar .bv-segmented {
-  flex-shrink: 0;
-}
-
 .bv-branches {
   position: relative;
   display: flex;
@@ -1671,7 +1714,7 @@ body {
   margin-top: 4px;
   overflow-y: auto;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: var(--bv-card);
   box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
 }
@@ -1720,27 +1763,15 @@ body {
   white-space: nowrap;
 }
 
-.bv-branch-rename {
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: var(--bv-btn-surface);
-  color: var(--bv-btn-text);
-  font: inherit;
-  font-size: 11px;
-  cursor: pointer;
-}
-
 .bv-branch-input {
   font: inherit;
   padding: 2px 6px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: transparent;
   color: inherit;
 }
 
-/* S8c: the toolbar's three sections, each a calm bordered box with a small caption. */
 .bv-status {
   flex: none;
   color: var(--bv-muted);
@@ -1752,42 +1783,12 @@ body {
   color: var(--bv-primary);
 }
 
-.bv-section {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 10px 6px;
-  border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius);
-}
-
-.bv-section-caption {
-  color: var(--bv-muted);
-  max-width: 260px;
-  overflow: hidden;
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-transform: uppercase;
-}
-
-.bv-section-body {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-height: 24px;
-}
-
-.bv-branch-edit {
-  padding: 2px 7px;
-}
 
 .bv-back-to-now {
   flex: none;
-  margin-left: auto;
+  padding: 2px 8px;
+  color: var(--bv-primary);
+  font-size: 11px;
 }
 
 .bv-book-head .bv-label {
@@ -1817,7 +1818,7 @@ body {
   max-height: 80%;
   padding: 12px;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
   background: var(--bv-card);
 }
 
@@ -1828,7 +1829,7 @@ body {
 .bv-bind-list {
   overflow-y: auto;
   border: 1px solid var(--bv-border);
-  border-radius: var(--bv-radius-sm);
+  border-radius: 0;
 }
 
 .bv-bind-row {
@@ -1857,8 +1858,9 @@ body {
 
 /* Every button: rest, hover, on, disabled. The only place a button's hover and
    on colours are set. The tab bar and the tree keep their own rules. */
-:is(.bv-segment, .bv-button, .bv-action, .bv-branch-rename):hover:not(:disabled) {
+:is(.bv-icon-btn, .bv-menu-item, .bv-button, .bv-action):hover:not(:disabled) {
   background-color: var(--bv-btn-surface-hover);
+  color: var(--bv-btn-text-hover);
 }
 
 :is(
@@ -1881,9 +1883,252 @@ body {
   background-color: var(--bv-btn-on-hover);
 }
 
-:is(.bv-segment, .bv-button, .bv-action, .bv-branch-rename):disabled {
+:is(.bv-icon-btn, .bv-menu-item, .bv-button, .bv-action):disabled {
   background-color: var(--bv-btn-surface);
   color: var(--bv-btn-text);
   opacity: 0.45;
   cursor: default;
+}
+
+/* Toolbar A (viewer-look R2): one header row. Branch crumb, search, view toggles, overflow. */
+.bv-header {
+  position: relative;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 8px;
+  min-height: 30px;
+}
+
+.bv-header-gap {
+  flex: 1;
+  min-width: 0;
+}
+
+.bv-header .bv-logo,
+.bv-header .bv-about {
+  margin-left: 4px;
+}
+
+.bv-header .bv-search {
+  flex: 0 1 170px;
+  padding: 2px 6px;
+  background: var(--bv-bg);
+}
+
+.bv-header .bv-search[hidden] {
+  display: none;
+}
+
+.bv-toolbar-branches {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: 0;
+}
+
+.bv-toolbar-branches:empty {
+  display: none;
+}
+
+.bv-icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--bv-btn-text);
+  cursor: pointer;
+}
+
+.bv-icon-btn svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bv-icon-group {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+
+.bv-overflow {
+  position: relative;
+  flex: none;
+}
+
+.bv-overflow[hidden] {
+  display: none;
+}
+
+.bv-overflow-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  min-width: 160px;
+  margin-top: 2px;
+  padding: 3px 0;
+  border: 1px solid var(--bv-border);
+  background: var(--bv-bg);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
+}
+
+.bv-overflow-menu[hidden] {
+  display: none;
+}
+
+.bv-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 24px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--bv-fg);
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bv-menu-item:disabled {
+  color: var(--bv-muted);
+}
+
+.bv-menu-item[hidden] {
+  display: none;
+}
+
+.bv-branch-button {
+  padding: 2px 6px;
+  color: var(--bv-fg);
+  font-weight: 600;
+}
+
+.bv-branch-actions {
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--bv-border);
+}
+
+.bv-branch-actions .bv-continue-name {
+  width: calc(100% - 24px);
+  margin: 2px 12px;
+}
+
+.bv-branch-menu {
+  padding: 3px 0;
+  background: var(--bv-bg);
+}
+
+/* The Prompts tab: Prompt > Code events, newest first. */
+.bv-prompts-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.bv-pe {
+  border-bottom: 1px solid var(--bv-border);
+}
+
+.bv-pe-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.bv-pe-head:hover {
+  background: color-mix(in srgb, var(--bv-muted) 10%, transparent);
+}
+
+.bv-pe-head:focus-visible {
+  outline: 1px solid var(--bv-primary);
+  outline-offset: -1px;
+}
+
+.bv-pe-open > .bv-pe-head {
+  background: color-mix(in srgb, var(--bv-primary) 10%, transparent);
+}
+
+.bv-pe-chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 3px;
+  border-right: 1.5px solid var(--bv-muted);
+  border-bottom: 1.5px solid var(--bv-muted);
+  transform: rotate(-45deg);
+}
+
+.bv-pe-open > .bv-pe-head .bv-pe-chevron {
+  transform: rotate(45deg);
+}
+
+.bv-pe-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.bv-pe-title {
+  overflow: hidden;
+  color: var(--bv-fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bv-pe-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 2px;
+  font-size: 10px;
+}
+
+.bv-pe-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.bv-pe-section {
+  padding: 0 10px 4px 24px;
+}
+
+.bv-pe-summary {
+  padding: 3px 0;
+  color: var(--bv-muted);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.bv-pe-box {
+  padding-bottom: 4px;
+}
+
+.bv-pe-box .bv-chat-message {
+  padding: 4px 0;
+  font-size: 11px;
+}
+
+.bv-pe-note,
+.bv-pe-empty {
+  padding: 8px 10px;
+  font-size: 11px;
+}
+
+/* The first prompt of the selected Prompt > Code event, in the conversation region. */
+.bv-chat-focus {
+  box-shadow: inset 2px 0 0 var(--bv-primary);
 }

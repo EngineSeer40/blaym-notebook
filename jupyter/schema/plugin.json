@@ -37,6 +37,13 @@
       "description": "Where \"Blaym: show history\" opens the history: in a panel of JupyterLab, or in a separate window.",
       "enum": ["panel", "window"],
       "default": "panel"
+    },
+    "historyPanelSide": {
+      "type": "string",
+      "title": "History side panel position",
+      "description": "Which side of the history view the side panel (tree, changes) sits on, when the view is wide. Applies when the history is next opened.",
+      "enum": ["left", "right"],
+      "default": "left"
     }
   },
   "additionalProperties": false

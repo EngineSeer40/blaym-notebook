@@ -17,6 +17,8 @@ import {
 } from './ghost-check';
 import type { Snap } from './ghost-check';
 import {
+  openBranchMenu,
+  openSearch,
   active,
   API,
   apiRequest,
@@ -380,6 +382,7 @@ test('branching session', async ({
     diffs.push('[B3] looking back changed the kernel');
   }
   await showPanel(page);
+  await openBranchMenu(panelFrame(page));
   await panelFrame(page).getByTestId(TEST_IDS.branchSwitch).click();
   const mainTip = (await stateOn(request, eid, rootId)).notebook.cells.map(
     (c: Any) => c.code
@@ -403,6 +406,7 @@ test('branching session', async ({
   await setSource(page, 3, 'z = "unsaved"');
   await showPanel(page);
   await selectBranch(page, request, eid, tryId);
+  await openBranchMenu(panelFrame(page));
   await panelFrame(page).getByTestId(TEST_IDS.branchSwitch).click();
   await page
     .locator('.jp-Dialog button.jp-mod-reject')
@@ -427,6 +431,7 @@ test('branching session', async ({
   console.log('STEP B5');
   await showPanel(page);
   const hf = panelFrame(page);
+  await openSearch(hf);
   await hf.getByTestId(TEST_IDS.searchInput).fill('zebra_try');
   await hf.getByTestId(TEST_IDS.searchInput).press('Enter');
   await hf.getByTestId(TEST_IDS.searchHit).first().click();
@@ -448,6 +453,7 @@ test('branching session', async ({
 
   // 5: search finds the past chart by its title; the hit shows a ghost book holding that output
   console.log('STEP V4 chart search');
+  await openSearch(hf);
   await hf.getByTestId(TEST_IDS.searchInput).fill('zqplot');
   await hf.getByTestId(TEST_IDS.searchInput).press('Enter');
   await expect(
@@ -473,6 +479,7 @@ test('branching session', async ({
   // B6: rename try from the menu
   console.log('STEP B6');
   await selectBranch(page, request, eid, tryId);
+  await openBranchMenu(hf);
   await hf.getByTestId(TEST_IDS.branchRename).click();
   await hf.getByLabel('branch name', { exact: true }).fill('tried');
   await hf.getByLabel('branch name', { exact: true }).press('Enter');
@@ -506,6 +513,7 @@ test('branching session', async ({
     await page.keyboard.press(k);
     await page.waitForTimeout(200);
   }
+  await openBranchMenu(hf);
   await hf.getByTestId(TEST_IDS.branchSwitch).click();
   await page
     .locator('.jp-Dialog button.jp-mod-accept')
@@ -667,6 +675,7 @@ test('branching session', async ({
     await expect(popup.getByTestId(TEST_IDS.loadingTag)).toHaveCount(0, {
       timeout: 20000
     });
+    await openBranchMenu(popup);
     await popup.getByTestId(TEST_IDS.branchFromHere).click();
     const winName = popup.getByTestId(TEST_IDS.branchNameField);
     await winName.fill('win');
@@ -727,7 +736,10 @@ test('branching session', async ({
     if (winId) {
       await showPanel(page);
       await selectBranch(page, request, eid, winId);
-      if (await hf9.getByTestId(TEST_IDS.branchSwitch).isVisible()) {
+      await openBranchMenu(hf9);
+      const switchOffered = await hf9.getByTestId(TEST_IDS.branchSwitch).isVisible();
+      await hf9.getByTestId(TEST_IDS.branchButton).click();
+      if (switchOffered) {
         diffs.push(
           `[B9] after a reload "switch to this branch" is offered for win, the branch the notebook is on (caption "${await caption()}")`
         );

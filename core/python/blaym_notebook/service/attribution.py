@@ -5,7 +5,8 @@ author; the target it names is stored separately, before or after the note. Each
 with one target on the same line:
 
 * `ran` with a `run_started` of the noted cell, `removed` with a `cell_deleted` of the noted cell,
-  `added` with a `cell_inserted` whose code is exactly the noted code;
+  `added` with the `cell_inserted` of the noted cell when the note names a cell, else with a
+  `cell_inserted` whose code is exactly the noted code;
 * the first unpaired target at or after the note, else the latest unpaired target before it (a
   target stored before its note arrived); notes take targets in tick order, so the first note wins;
 * each target is paired once. The note's author replaces only a target's `unknown`; a target with
@@ -35,15 +36,21 @@ def _note_key(note):
     """The key of the target a note names, or None when it names nothing or has no author."""
     p = note.payload
     action = _value(p.action)
-    named = p.code if action == "added" else p.cellId
-    if named is None or _author(note) == "unknown":
+    if action == "added" and p.cellId is None:
+        key = (action, "code", p.code)
+    else:
+        key = (action, "cell", p.cellId)
+    if key[2] is None or _author(note) == "unknown":
         return None
-    return action, named
+    return key
 
 
-def _target_key(event):
+def _target_keys(event) -> tuple:
+    """The keys a target can be named by: an inserted cell by its id or by its code."""
     action = _TARGET_ACTION[event.type]
-    return action, event.payload.code if action == "added" else event.payload.cellId
+    if action == "added":
+        return (action, "cell", event.payload.cellId), (action, "code", event.payload.code)
+    return ((action, "cell", event.payload.cellId),)
 
 
 def _pairs(items: list) -> list[tuple]:
@@ -88,15 +95,15 @@ def resolve_authors(line) -> dict[int, tuple[str, str | None]]:
             if key is not None:
                 by_key[key].append((event, True))
         elif event.type in _TARGET_ACTION:
-            key = _target_key(event)
-            if key in by_key:
-                by_key[key].append((event, False))
+            for key in _target_keys(event):
+                if key in by_key:
+                    by_key[key].append((event, False))
     out: dict[int, tuple[str, str | None]] = {}
     for items in by_key.values():
         if len(items) < 2:
             continue
         for note, target in _pairs(items):
-            if _author(target) == "unknown":
+            if _author(target) == "unknown" and target.tick not in out:
                 conf = note.authorConfidence
                 out[target.tick] = (_author(note), None if conf is None else _value(conf))
     return out

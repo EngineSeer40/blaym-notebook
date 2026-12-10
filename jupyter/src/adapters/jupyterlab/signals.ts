@@ -29,6 +29,10 @@ export interface SignalDeps {
   commands: CommandsLike;
   /** Typing input in a notebook cell editor: calls back with the `inputType` of each `beforeinput` event. */
   onTyping?: (cb: (inputType: string) => void) => () => void;
+  /** Cells JupyterLab schedules to run (run, run and select next, run all, the menus): calls back with each cell's id. */
+  onRunScheduled?: (cb: (cellId: string) => void) => () => void;
+  /** The ids of the cells selected at the last keydown or pointerdown, taken before any command that input triggers ran. */
+  selectionAtInput?: () => string[];
   clock: Clock;
   /** The id of the cell being edited right now (the active cell of the current notebook), if any. */
   activeCellId: () => string | undefined;
@@ -51,6 +55,13 @@ const NOTED: Readonly<Record<string, 'ran' | 'added' | 'removed'>> = {
   'jupyterlab-ai-commands:add-cell': 'added',
   'jupyterlab-ai-commands:delete-cell': 'removed'
 };
+/** Commands the person uses to add cells (the new cell is then the active one). */
+const PERSON_ADD = new Set([
+  'notebook:insert-cell-above',
+  'notebook:insert-cell-below'
+]);
+/** Commands the person uses to remove the selected cells. */
+const PERSON_REMOVE = new Set(['notebook:delete-cell', 'notebook:cut-cell']);
 const INLINE_ACCEPT = 'inline-completer:accept';
 
 /** Provider ids that name an AI (for example `jupyter-ai:...`); any other provider is left unmarked. */
@@ -69,8 +80,10 @@ function arg(e: ExecutedLike, name: string): string | undefined {
  * the edit: an AI tool command gives the cell from its arguments, and
  * `set-cell-content` the cell's whole new code; accepting an inline suggestion
  * from an AI provider gives the active cell and the ghost text it inserted.
- * The command runs in the tab that made the edit. Typing sends a person signal;
- * anything else (a provider that is not AI, other commands) sends none.
+ * The command runs in the tab that made the edit. Typing sends a person signal,
+ * and so do the person's actions on cells: a run JupyterLab schedules, a cell
+ * added with the insert commands and the selected cells removed with delete or
+ * cut (paste, duplicate, move and undo send none); anything else (a provider that is not AI, other commands) sends none.
  */
 export function createSignalsFor(d: SignalDeps): AuthorSignals {
   const isAi = d.isAiProvider ?? defaultIsAiProvider;
@@ -115,6 +128,32 @@ export function createSignalsFor(d: SignalDeps): AuthorSignals {
   return {
     onSignal(cb): Disposer {
       const handler = (_: unknown, e: ExecutedLike): void => {
+        const atMs = d.clock.nowMs();
+        if (PERSON_ADD.has(e.id)) {
+          const cellId = d.activeCellId();
+          if (cellId !== undefined) {
+            cb({
+              kind: 'person',
+              confidence: 'known',
+              atMs,
+              cellId,
+              action: { kind: 'added' }
+            });
+          }
+          return;
+        }
+        if (PERSON_REMOVE.has(e.id)) {
+          for (const cellId of d.selectionAtInput?.() ?? []) {
+            cb({
+              kind: 'person',
+              confidence: 'known',
+              atMs,
+              cellId,
+              action: { kind: 'removed' }
+            });
+          }
+          return;
+        }
         const s = aiSignal(e);
         if (s) {
           cb(s);
@@ -135,9 +174,19 @@ export function createSignalsFor(d: SignalDeps): AuthorSignals {
         lastTyped.set(cellId, now);
         cb({ kind: 'person', confidence: 'known', atMs: now, cellId });
       });
+      const offRuns = d.onRunScheduled?.(cellId =>
+        cb({
+          kind: 'person',
+          confidence: 'known',
+          atMs: d.clock.nowMs(),
+          cellId,
+          action: { kind: 'ran' }
+        })
+      );
       return () => {
         d.commands.commandExecuted.disconnect(handler);
         offTyping?.();
+        offRuns?.();
       };
     }
   };
@@ -179,8 +228,45 @@ export function createSignals(app?: AppLike): AuthorSignals | undefined {
     attributes: true,
     attributeFilter: ['data-provided-by']
   });
+  let selected: string[] = [];
+  const widget = () =>
+    app.shell.currentWidget as
+      | {
+          content?: {
+            widgets?: { model?: { id?: string } }[];
+            isSelectedOrActive?: (c: unknown) => boolean;
+          };
+        }
+      | undefined;
+  const lookSelection = (): void => {
+    const nb = widget()?.content;
+    selected = (nb?.widgets ?? [])
+      .filter(c => nb?.isSelectedOrActive?.(c))
+      .map(c => c.model?.id ?? '')
+      .filter(id => id !== '');
+  };
+  document.addEventListener('keydown', lookSelection, true);
+  document.addEventListener('pointerdown', lookSelection, true);
   return createSignalsFor({
     commands: app.commands,
+    selectionAtInput: () => selected,
+    onRunScheduled: cb => {
+      const on = (
+        _: unknown,
+        a: { cell: { model?: { id?: string } } }
+      ): void => {
+        const id = a.cell.model?.id;
+        if (id) {
+          cb(id);
+        }
+      };
+      // loaded on demand: the module needs a full JupyterLab page
+      const loaded = import('@jupyterlab/notebook').then(m => {
+        m.NotebookActions.executionScheduled.connect(on);
+        return m.NotebookActions.executionScheduled;
+      });
+      return () => void loaded.then(sig => sig.disconnect(on));
+    },
     onTyping: cb => {
       const on = (e: Event): void => {
         const t = e.target as Element | null;

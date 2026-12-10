@@ -23,6 +23,13 @@ export const THEME_TOKENS: readonly ThemeToken[] = [
     dark: 'hsl(200 11% 9%)'
   },
   {
+    token: '--bv-shade',
+    jp: '--jp-layout-color1',
+    vscode: '--vscode-sideBar-background',
+    light: 'hsl(200 11% 94%)',
+    dark: 'hsl(200 11% 11%)'
+  },
+  {
     token: '--bv-card',
     jp: '--jp-layout-color1',
     vscode: '--vscode-sideBar-background',

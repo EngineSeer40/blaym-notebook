@@ -16,7 +16,7 @@ import { TEST_IDS } from './testids';
 export type ShellStatus = 'live' | 'ghost' | 'catchingUp' | 'disconnected';
 
 /** The side panel's views: the branch tree and the change rows, and the search hits while a query is active (no tab). */
-export type PanelView = 'tree' | 'changes' | 'search';
+export type PanelView = 'tree' | 'changes' | 'prompts' | 'search';
 
 export interface SwitchLine {
   busy?: boolean;
@@ -51,6 +51,8 @@ export interface Shell {
   setDiffInNotebook(on: boolean): void;
   onDiffInNotebookChange(fn: (on: boolean) => void): void;
   setCollapsed(collapsed: boolean): void;
+  /** Which side the side panel sits on in the wide layout (the host's choice; the default is left). */
+  setSide(side: 'left' | 'right'): void;
   onCollapseChange(fn: (collapsed: boolean) => void): void;
   /** The toolbar's slot for the branch control. */
   readonly branches: HTMLElement;
@@ -59,11 +61,17 @@ export interface Shell {
   readonly changes: HTMLElement;
   /** The host of the tree view. */
   readonly tree: HTMLElement;
+  /** The host of the prompts view. */
+  readonly prompts: HTMLElement;
+  /** The tab row's slot for "back to now", handed to the ghost book. */
+  readonly nowSlot: HTMLElement;
   /** The host of the search view. */
   readonly search: HTMLElement;
   readonly ghost: HTMLElement;
   /** The conversation region under the ghost book: a collapsible `<details>` body. */
   readonly conversation: HTMLElement;
+  /** The conversation bar's title and the place of its previous / next prompt buttons. */
+  readonly conversationBar: { title: HTMLElement; steps: HTMLElement };
 }
 
 const STATUS_TEXT: Partial<Record<ShellStatus, string>> = {
@@ -82,10 +90,45 @@ function div(className: string, text?: string): HTMLElement {
 
 const PANEL_TABS: readonly [PanelView, string][] = [
   ['tree', 'tree'],
-  ['changes', 'changes']
+  ['changes', 'changes'],
+  ['prompts', 'prompts']
 ];
 
+const TAB_IDS: Record<string, string> = {
+  tree: TEST_IDS.tabTree,
+  changes: TEST_IDS.tabChanges,
+  prompts: TEST_IDS.tabPrompts
+};
+
+const TAB_TITLES: Record<string, string> = {
+  tree: 'Show the history as a tree of branches',
+  changes: 'Show the list of changes',
+  prompts: 'Show what was asked of the AI and the code that followed'
+};
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** Small outline icons of the header's buttons (16 x 16, stroke only). */
+const ICON_PATHS = {
+  search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
+  session: '<path d="M2 4h12M2 8h12M2 12h12"/><path d="M5 2v4M10 6v4M7 10v4"/>',
+  diff: '<path d="M3 5h10M3 11h10"/><path d="M8 2v6M5 5h6"/>',
+  more: '<circle cx="3" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="13" cy="8" r="1"/>'
+} as const;
+
+/** An icon-only header button: the label is the tooltip and the accessible name. */
+function iconButton(
+  icon: keyof typeof ICON_PATHS,
+  label: string
+): HTMLButtonElement {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'bv-icon-btn';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.innerHTML = `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">${ICON_PATHS[icon]}</svg>`;
+  return b;
+}
 
 /** The notebook glyph of the header: spine and pages, outline only. */
 function notebookIcon(): SVGSVGElement {
@@ -149,7 +192,8 @@ export function createShell(root: HTMLElement): Shell {
   recorder.append(recorderText);
   const bindButton = document.createElement('button');
   bindButton.type = 'button';
-  bindButton.className = 'bv-segment';
+  bindButton.className = 'bv-menu-item';
+  bindButton.setAttribute('role', 'menuitem');
   bindButton.textContent = 'Bind records';
   bindButton.title = 'Other histories share this notebook\'s cells';
   bindButton.setAttribute('data-testid', TEST_IDS.bindButton);
@@ -175,50 +219,99 @@ export function createShell(root: HTMLElement): Shell {
   });
   const about = div('bv-about');
   about.hidden = true;
-  header.append(name, status, recorder, about, logoMark());
-  const toolbar = div('bv-toolbar');
   const branches = div('bv-toolbar-branches');
-  const grouping = div('bv-segmented');
+  // Search is an icon that opens the field; the field stays open while it holds text.
+  const searchButton = iconButton('search', 'Search the history');
+  searchButton.setAttribute('data-testid', TEST_IDS.searchToggle);
+  searchButton.setAttribute('aria-expanded', 'false');
+  find.hidden = true;
+  const showSearch = (open: boolean, focus = false) => {
+    find.hidden = !open;
+    searchButton.setAttribute('aria-expanded', String(open));
+    if (open && focus) {
+      find.focus();
+    }
+  };
+  searchButton.addEventListener('click', () => {
+    if (find.hidden) {
+      showSearch(true, true);
+    } else if (find.value === '') {
+      showSearch(false);
+    } else {
+      find.focus();
+    }
+  });
+  find.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && find.value === '') {
+      ev.stopPropagation();
+      showSearch(false);
+      searchButton.focus();
+    }
+  });
+  const grouping = div('bv-icon-group');
   grouping.setAttribute('role', 'group');
   grouping.setAttribute('aria-label', 'version list mode');
-  const sessionButton = document.createElement('button');
+  const sessionButton = iconButton(
+    'session',
+    'By session: group the list by working session'
+  );
   let groupingMode: VersionMode = 'grouped';
   let groupingChanged: (mode: VersionMode) => void = () => undefined;
-  sessionButton.type = 'button';
-  sessionButton.className = 'bv-segment';
-  sessionButton.textContent = 'by session';
-  sessionButton.title = 'Group the list by working session';
   sessionButton.addEventListener('click', () =>
     groupingChanged(groupingMode === 'sessions' ? 'grouped' : 'sessions')
   );
-  grouping.append(sessionButton);
-  const diffToggle = div('bv-segmented');
-  diffToggle.setAttribute('role', 'group');
-  const diffButton = document.createElement('button');
+  const diffButton = iconButton(
+    'diff',
+    'Diff in notebook: draw the selected change in the notebook as well'
+  );
   let diffOn = false;
   let diffChanged: (on: boolean) => void = () => undefined;
-  diffButton.type = 'button';
-  diffButton.className = 'bv-segment';
-  diffButton.textContent = 'diff in notebook';
-  diffButton.title = 'Draw the selected change in the notebook as well';
   diffButton.addEventListener('click', () => diffChanged(!diffOn));
-  diffToggle.append(diffButton);
-  const section = (caption: string, ...parts: HTMLElement[]): HTMLElement => {
-    const box = div('bv-section');
-    box.append(div('bv-section-caption', caption), div('bv-section-body'));
-    (box.lastElementChild as HTMLElement).append(...parts);
-    return box;
+  grouping.append(sessionButton, diffButton);
+  // The overflow menu ("…") holds Bind records; the whole control shows only when it applies.
+  const overflow = div('bv-overflow');
+  overflow.hidden = true;
+  const overflowButton = iconButton('more', 'More');
+  overflowButton.setAttribute('data-testid', TEST_IDS.moreButton);
+  overflowButton.setAttribute('aria-haspopup', 'menu');
+  overflowButton.setAttribute('aria-expanded', 'false');
+  const overflowMenu = div('bv-overflow-menu');
+  overflowMenu.setAttribute('role', 'menu');
+  overflowMenu.hidden = true;
+  overflowMenu.append(bindButton);
+  const closeOverflow = () => {
+    overflowMenu.hidden = true;
+    overflowButton.setAttribute('aria-expanded', 'false');
   };
-  const bindWrap = div('bv-segmented');
-  bindWrap.setAttribute('role', 'group');
-  bindWrap.append(bindButton);
-  const historySection = section('History', bindWrap);
-  historySection.hidden = true;
-  toolbar.append(
-    section('Branch', branches),
-    section('Search', find),
-    section('View', grouping, diffToggle),
-    historySection
+  overflowButton.addEventListener('click', () => {
+    overflowMenu.hidden = !overflowMenu.hidden;
+    overflowButton.setAttribute('aria-expanded', String(!overflowMenu.hidden));
+  });
+  bindButton.addEventListener('click', closeOverflow);
+  overflow.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && !overflowMenu.hidden) {
+      closeOverflow();
+      overflowButton.focus();
+    }
+  });
+  document.addEventListener('pointerdown', ev => {
+    if (!overflowMenu.hidden && !overflow.contains(ev.target as Node)) {
+      closeOverflow();
+    }
+  });
+  overflow.append(overflowButton, overflowMenu);
+  header.append(
+    name,
+    branches,
+    div('bv-header-gap'),
+    find,
+    searchButton,
+    grouping,
+    overflow,
+    status,
+    recorder,
+    about,
+    logoMark()
   );
   const switchBar = div('bv-switch-bar');
   switchBar.append(switchLine);
@@ -231,19 +324,21 @@ export function createShell(root: HTMLElement): Shell {
   const tabButtons = new Map<PanelView, HTMLButtonElement>();
   let viewChanged: (view: PanelView) => void = () => undefined;
   let collapseChanged: (collapsed: boolean) => void = () => undefined;
+  let side: 'left' | 'right' = 'left';
+  let isCollapsed = false;
+  // The arrow points the way the panel goes: toward its own edge to hide, away from it to show.
+  const setCollapsedArrow = (): void => {
+    const toward = side === 'left' ? '\u00ab' : '\u00bb';
+    const away = side === 'left' ? '\u00bb' : '\u00ab';
+    collapse.textContent = isCollapsed ? away : toward;
+  };
   for (const [view, text] of PANEL_TABS) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'bv-tab';
-    b.setAttribute(
-      'data-testid',
-      view === 'tree' ? TEST_IDS.tabTree : TEST_IDS.tabChanges
-    );
+    b.setAttribute('data-testid', TAB_IDS[view]);
     b.textContent = text;
-    b.title =
-      view === 'tree'
-        ? 'Show the history as a tree of branches'
-        : 'Show the list of changes';
+    b.title = TAB_TITLES[view];
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => viewChanged(view));
     tabButtons.set(view, b);
@@ -255,11 +350,17 @@ export function createShell(root: HTMLElement): Shell {
   collapse.addEventListener('click', () =>
     collapseChanged(!panel.classList.contains('bv-versions-collapsed'))
   );
-  tabs.append(collapse);
+  // The tab row's right end: "now" (the ghost book mounts its back-to-now button here while looking back) and collapse.
+  const tabActions = div('bv-tab-actions');
+  const nowSlot = div('bv-now-slot');
+  nowSlot.setAttribute('data-bv-now-slot', '');
+  tabActions.append(nowSlot, collapse);
+  tabs.append(tabActions);
   const changes = div('bv-pane');
   const tree = div('bv-pane');
+  const prompts = div('bv-pane');
   const search = div('bv-pane');
-  panel.append(tabs, changes, tree, search);
+  panel.append(tabs, changes, tree, prompts, search);
   const main = div('bv-main');
   const ghost = div('bv-ghost');
   const details = document.createElement('details');
@@ -267,7 +368,12 @@ export function createShell(root: HTMLElement): Shell {
   details.open = true;
   const summary = document.createElement('summary');
   summary.className = 'bv-conversation-head';
-  summary.textContent = 'conversation';
+  const chevron = div('bv-conversation-chevron');
+  chevron.setAttribute('aria-hidden', 'true');
+  const barTitle = div('bv-conversation-title');
+  barTitle.textContent = 'Conversation';
+  const barSteps = div('bv-conversation-steps');
+  summary.append(chevron, barTitle, barSteps);
   const conversation = div('bv-conversation-body');
   details.append(summary, conversation);
   main.append(ghost, details);
@@ -276,7 +382,7 @@ export function createShell(root: HTMLElement): Shell {
   scroll.append(main);
   body.append(panel, scroll);
 
-  card.append(header, toolbar, switchBar, body, bindSlot);
+  card.append(header, switchBar, body, bindSlot);
   const wrap = div('bv-shell');
   wrap.append(card);
   root.append(wrap);
@@ -306,7 +412,10 @@ export function createShell(root: HTMLElement): Shell {
       about.title = label?.tooltip ?? '';
     },
     setBind(shown) {
-      historySection.hidden = !shown;
+      overflow.hidden = !shown;
+      if (!shown) {
+        closeOverflow();
+      }
     },
     onBind(fn) {
       bindClicked = fn;
@@ -352,6 +461,7 @@ export function createShell(root: HTMLElement): Shell {
       }
       changes.hidden = view !== 'changes';
       tree.hidden = view !== 'tree';
+      prompts.hidden = view !== 'prompts';
       search.hidden = view !== 'search';
       panel.classList.toggle('bv-versions-tree', view === 'tree');
     },
@@ -360,6 +470,9 @@ export function createShell(root: HTMLElement): Shell {
     },
     setSearch(text) {
       find.value = text;
+      if (text !== '') {
+        showSearch(true);
+      }
     },
     onViewChange(fn) {
       viewChanged = fn;
@@ -378,9 +491,15 @@ export function createShell(root: HTMLElement): Shell {
     onDiffInNotebookChange(fn) {
       diffChanged = fn;
     },
+    setSide(next) {
+      side = next;
+      body.classList.toggle('bv-side-right', side === 'right');
+      setCollapsedArrow();
+    },
     setCollapsed(collapsed) {
+      isCollapsed = collapsed;
       panel.classList.toggle('bv-versions-collapsed', collapsed);
-      collapse.textContent = collapsed ? '\u00bb' : '\u00ab';
+      setCollapsedArrow();
       collapse.title = collapsed
         ? 'Show the side panel'
         : 'Hide the side panel';
@@ -393,11 +512,14 @@ export function createShell(root: HTMLElement): Shell {
     panel,
     changes,
     tree,
+    prompts,
+    nowSlot,
     search,
     ghost,
-    conversation
+    conversation,
+    conversationBar: { title: barTitle, steps: barSteps }
   };
-  shell.setView('changes');
+  shell.setView('tree');
   shell.setCollapsed(false);
   shell.setGrouping('grouped');
   shell.setDiffInNotebook(false);

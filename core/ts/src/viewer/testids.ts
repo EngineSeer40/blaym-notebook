@@ -16,12 +16,17 @@ export const TEST_IDS = Object.freeze({
   backToNow: "bv-back-to-now",
   tabTree: "bv-tab-tree",
   tabChanges: "bv-tab-changes",
+  tabPrompts: "bv-tab-prompts",
+  /** A Prompt > Code event row of the Prompts tab; carries `data-tick` (its first prompt). */
+  promptEvent: "bv-prompt-event",
   /** A tree badge or a tree row; both carry `data-tick`. */
   treeMarker: "bv-tree-marker",
   treeScroll: "bv-tree-scroll",
   treeZoomIn: "bv-tree-zoom-in",
   treeFit: "bv-tree-fit",
   versionRow: "bv-version-row",
+  /** The header icon that opens the search field. */
+  searchToggle: "bv-search-toggle",
   searchInput: "bv-search-input",
   searchHit: "bv-search-hit",
   branchButton: "bv-branch-button",
@@ -29,11 +34,13 @@ export const TEST_IDS = Object.freeze({
   branchRow: "bv-branch-row",
   branchSwitch: "bv-branch-switch",
   branchFromHere: "bv-branch-from-here",
-  /** The pencil button that renames the viewed branch. */
+  /** The "rename" item in the branch menu: renames the viewed branch. */
   branchRename: "bv-branch-rename",
   branchNameField: "bv-branch-name-field",
   /** "Bind history" popup: the header button, the list, a row, and the buttons. */
   bindButton: "bv-bind-button",
+  /** The header "More" (overflow) button that holds the Bind item. */
+  moreButton: "bv-more-button",
   bindList: "bv-bind-list",
   bindRow: "bv-bind-row",
   bindStartFresh: "bv-bind-start-fresh",

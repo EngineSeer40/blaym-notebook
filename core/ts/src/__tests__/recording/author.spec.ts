@@ -291,7 +291,7 @@ describe('an AI edit in an editor is recorded as the AI, matched by what it wrot
 });
 
 describe('what the AI did to a cell is recorded as a note', () => {
-  test('an AI action is an author_noted event with the cell Blaym id, ai/known; a person signal records none', async () => {
+  test('an AI action is an author_noted event with the cell Blaym id, ai/known; a person action is noted person/known and a person typing signal records none', async () => {
     const { session, act, notes } = await typingSession(false);
     const at = (n: number) => ({ confidence: 'known' as const, atMs: n });
     await act({
@@ -306,6 +306,12 @@ describe('what the AI did to a cell is recorded as a note', () => {
       action: { kind: 'added', code: 'y = 2' }
     });
     await act({ kind: 'person', ...at(1300), cellId: 'e1' });
+    await act({
+      kind: 'person',
+      ...at(1400),
+      cellId: 'e1',
+      action: { kind: 'removed' }
+    });
     expect(
       notes().map((e: any) => [
         e.payload,
@@ -315,7 +321,8 @@ describe('what the AI did to a cell is recorded as a note', () => {
       ])
     ).toEqual([
       [{ action: 'ran', cellId: 'T1' }, 'T1', 'ai', 'known'],
-      [{ action: 'added', code: 'y = 2' }, undefined, 'ai', 'known']
+      [{ action: 'added', code: 'y = 2' }, undefined, 'ai', 'known'],
+      [{ action: 'removed', cellId: 'T1' }, 'T1', 'person', 'known']
     ]);
     session.close();
   });

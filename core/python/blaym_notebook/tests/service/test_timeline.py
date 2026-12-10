@@ -92,6 +92,10 @@ def test_noted_runs_and_added_cells_take_the_notes_author_in_either_order():
     s.note("added", code=secret)
     s.insert("c3", secret)  # matched by its code, hidden the same way in both
     s.run("c1")  # no note
+    s.note("added", cell_id="c4", author="person")
+    s.insert("c4")  # two empty cells, each named by its own id
+    s.insert("c5")
+    s.note("added", cell_id="c5", author="person")  # the note came after its insert
     replay(rig, s.events)
     got = rig.service.timeline_index(TOKEN, TimelineIndexRequest(explorationId=rig.exp, branchId=rig.root))
     row = dict(zip(ticks_of(got), zip(got.kinds, got.authors, got.confidences)))
@@ -103,5 +107,6 @@ def test_noted_runs_and_added_cells_take_the_notes_author_in_either_order():
     assert [said(t) for t in (3, 4, 7, 8)] == [
         ("run_started", "ai", "known"), ("run_started", "ai", "known"),
         ("insert", "ai", "known"), ("run_started", "unknown", None)]
+    assert [said(t) for t in (10, 11)] == [("insert", "person", "known")] * 2
     assert said(2)[0] == said(5)[0] == said(6)[0] == "other"
     assert "sk-" not in rig.stored()[5].payload.code

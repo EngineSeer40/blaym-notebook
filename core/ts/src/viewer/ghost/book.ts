@@ -53,7 +53,7 @@ interface Book {
   cards: Map<string, Card>;
   /** The head's own elements, created once and updated in place. */
   label: HTMLElement;
-  /** The "back to now" button, shown while looking back. */
+  /** The "now" (back to now) button, shown while looking back, in the tab row. */
   button: HTMLButtonElement;
   /** The fixed place at the header's end where the loading tag may appear. */
   slot: HTMLElement;
@@ -80,11 +80,12 @@ function createBook(): Book {
   const button = el(
     'button',
     'bv-button bv-back-to-now',
-    'back to now'
+    'now'
   ) as HTMLButtonElement;
   button.type = 'button';
   button.setAttribute('data-testid', TEST_IDS.backToNow);
-  button.title = 'Return to the latest state of this branch';
+  button.title = 'Back to now: return to the latest state of this branch';
+  button.setAttribute('aria-label', 'back to now');
   const made: Book = {
     el: book,
     head,
@@ -179,8 +180,10 @@ export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
   }
   book.head.toggleAttribute('data-looking-back', !!input.onBackToNow);
   if (input.onBackToNow) {
-    if (!book.button.parentElement) {
-      book.head.append(book.button);
+    // The shell's tab row slot holds the button; without one it stays in the head.
+    const home = input.nowSlot ?? book.head;
+    if (book.button.parentElement !== home) {
+      home.append(book.button);
     }
   } else {
     book.button.remove();

@@ -8,8 +8,12 @@ function setup(ghost?: Ghost) {
   let now = 1000;
   const got: AuthorSignal[] = [];
   let typing: ((t: string) => void) | undefined;
+  let scheduled: ((id: string) => void) | undefined;
+  let selected: string[] = [];
   const signals = createSignalsFor({
     onTyping: f => ((typing = f), () => (typing = undefined)),
+    onRunScheduled: f => ((scheduled = f), () => (scheduled = undefined)),
+    selectionAtInput: () => selected,
     commands: {
       commandExecuted: {
         connect: f => void (handler = f),
@@ -23,6 +27,8 @@ function setup(ghost?: Ghost) {
   const off = signals.onSignal(s => got.push(s));
   return {
     type: (t: string) => typing?.(t),
+    schedule: (id: string) => scheduled?.(id),
+    select: (ids: string[]) => (selected = ids),
     run: (id: string, args?: Record<string, unknown>) =>
       handler?.(null, { id, args }),
     got,
@@ -104,6 +110,23 @@ describe('JupyterLab author signals', () => {
       }
     ]);
     g.off();
+  });
+
+  test('a person running, adding and deleting cells signals person/known actions with the cell ids; paste signals nothing', () => {
+    const s = setup();
+    s.schedule('c5');
+    s.run('notebook:insert-cell-below');
+    s.select(['c2', 'c3']);
+    s.run('notebook:delete-cell');
+    s.run('notebook:paste-cell-below');
+    const at = { kind: 'person', confidence: 'known', atMs: 1000 };
+    expect(s.got).toEqual([
+      { ...at, cellId: 'c5', action: { kind: 'ran' } },
+      { ...at, cellId: 'c1', action: { kind: 'added' } },
+      { ...at, cellId: 'c2', action: { kind: 'removed' } },
+      { ...at, cellId: 'c3', action: { kind: 'removed' } }
+    ]);
+    s.off();
   });
 
   test('typing inputs signal person/known, throttled per cell; paste and drop do not', () => {

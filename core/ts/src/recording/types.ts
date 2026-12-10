@@ -46,11 +46,11 @@ export interface AuthorSignal {
   cellId?: string;
   /** For an AI edit, what it wrote; an AI signal marks only the edit that wrote it. */
   content?: AuthorContent;
-  /** Something the AI did to a cell (the signal's cell; none for `added`), noted as it happens. Separate from `content`. */
+  /** Something the person or the AI did to a cell (the signal's cell; an AI `added` has none), noted as it happens. Separate from `content`. */
   action?: AuthorAction;
 }
 
-/** What the AI did: ran a cell, added one (with its code) or removed one. */
+/** What the person or the AI did: ran a cell, added one (with its code) or removed one. */
 export interface AuthorAction {
   kind: 'ran' | 'added' | 'removed';
   code?: string;

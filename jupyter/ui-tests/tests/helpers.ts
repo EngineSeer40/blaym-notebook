@@ -631,6 +631,27 @@ export const selectBranch = async (
   }).toPass({ timeout: 20000 });
 };
 
+/** Opens the branch crumb's menu (switch, branch from here, rename, the list) when it is closed. */
+export const openBranchMenu = async (hf: Any) => {
+  if (!(await hf.getByTestId(TEST_IDS.branchMenu).isVisible())) {
+    await hf.getByTestId(TEST_IDS.branchButton).click();
+  }
+};
+
+/** Opens the header's search field when it is closed. */
+export const openSearch = async (hf: Any) => {
+  if (!(await hf.getByTestId(TEST_IDS.searchInput).isVisible())) {
+    await hf.getByTestId(TEST_IDS.searchToggle).click();
+  }
+};
+
+/** Opens the header's overflow menu (Bind records) when it is closed. */
+export const openMore = async (hf: Any) => {
+  if (!(await hf.getByTestId(TEST_IDS.bindButton).isVisible())) {
+    await hf.getByTestId(TEST_IDS.moreButton).click();
+  }
+};
+
 /** Branch from the moment being looked at, optionally with a name. */
 export const continueHere = async (page: Any, name?: string) => {
   const hf = panelFrame(page);
@@ -642,6 +663,7 @@ export const continueHere = async (page: Any, name?: string) => {
   await expect(hf.getByTestId(TEST_IDS.loadingTag)).toHaveCount(0, {
     timeout: 20000
   });
+  await openBranchMenu(hf);
   await hf.getByTestId(TEST_IDS.branchFromHere).click();
   const nameField = hf.getByTestId(TEST_IDS.branchNameField);
   await expect(nameField).toBeVisible();

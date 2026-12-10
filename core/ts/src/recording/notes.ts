@@ -1,6 +1,6 @@
 import type { AuthorAction, EventDraft } from './types';
 
-/** The `author_noted` draft for something the AI did, stamped with when the signal was seen. */
+/** The `author_noted` draft for something the person or the AI did, stamped with when the signal was seen. */
 export function authorNote(
   action: AuthorAction,
   cellId: string | undefined,

@@ -78,32 +78,37 @@ export function createBranchControl(
   button.type = 'button';
   button.setAttribute('data-testid', TEST_IDS.branchButton);
   button.setAttribute('aria-haspopup', 'listbox');
+  // The crumb's menu: the actions on the viewed branch, then the list of branches.
   const menu = el('div', 'bv-branch-menu');
-  menu.setAttribute('role', 'listbox');
   menu.setAttribute('data-testid', TEST_IDS.branchMenu);
   menu.hidden = true;
-  const switchBtn = el('button', 'bv-button bv-branch-switch');
+  const actions = el('div', 'bv-branch-actions');
+  const list = el('div', 'bv-branch-list');
+  list.setAttribute('role', 'listbox');
+  menu.append(actions, list);
+  const switchBtn = el('button', 'bv-menu-item bv-branch-switch');
   switchBtn.type = 'button';
   switchBtn.setAttribute('data-testid', TEST_IDS.branchSwitch);
   switchBtn.textContent = 'switch to this branch';
   switchBtn.title = "Switch the notebook to this branch's latest state";
-  switchBtn.addEventListener('click', () =>
-    session.switchTo(session.view().branchId)
-  );
-  const editBtn = el('button', 'bv-button bv-branch-edit', '✎');
+  switchBtn.addEventListener('click', () => {
+    close();
+    session.switchTo(session.view().branchId);
+  });
+  const editBtn = el('button', 'bv-menu-item bv-branch-edit', 'rename');
   editBtn.type = 'button';
-  editBtn.setAttribute('aria-label', 'rename this branch');
   editBtn.setAttribute('data-testid', TEST_IDS.branchRename);
   editBtn.title = 'Rename this branch';
   // "branch from here": a button that opens an inline name field in its place.
-  const fromBtn = el('button', 'bv-button bv-continue', 'branch from here');
+  const fromBtn = el('button', 'bv-menu-item bv-continue', 'branch from here');
   fromBtn.type = 'button';
   fromBtn.setAttribute('data-testid', TEST_IDS.branchFromHere);
   const nameInput = el('input', 'bv-continue-name');
   nameInput.type = 'text';
   nameInput.setAttribute('data-testid', TEST_IDS.branchNameField);
   nameInput.setAttribute('aria-label', 'Branch name');
-  box.append(button, editBtn, menu, switchBtn, fromBtn);
+  actions.append(switchBtn, fromBtn, editBtn);
+  box.append(button, menu);
   slot.replaceChildren(box);
 
   /** The plain reason "branch from here" is off right now; undefined when it can go ahead. */
@@ -141,6 +146,7 @@ export function createBranchControl(
       e.preventDefault();
       const name = nameInput.value.trim() || session.defaultBranchName();
       closeName();
+      close();
       session.continueFromHere(name);
     } else if (e.key === 'Escape') {
       e.preventDefault();
@@ -219,17 +225,8 @@ export function createBranchControl(
     const viewed = all.find(r => r.branchId === session.view().branchId);
     button.textContent = `${viewed ? viewed.label : 'branch'}${viewed?.recording ? ' ●' : ''} ▾`;
     button.title = viewed?.recording
-      ? 'The branch being recorded. Choose another branch'
-      : 'Choose a branch to look at';
-    // The toolbar section's caption names the viewed branch (the section wraps `slot`).
-    const caption = slot
-      .closest('.bv-section')
-      ?.querySelector('.bv-section-caption');
-    if (caption) {
-      caption.textContent = viewed
-        ? `${viewed.recording ? 'On branch' : 'Previewing branch'}: ${viewed.label}`
-        : 'Branch';
-    }
+      ? `On branch ${viewed.label} (the branch being recorded). Choose another branch`
+      : `Previewing branch ${viewed ? viewed.label : ''}. Choose another branch`;
     switchBtn.hidden = !viewed || viewed.recording;
     switchBtn.disabled = session.switching();
     editBtn.hidden = !viewed;
@@ -259,7 +256,7 @@ export function createBranchControl(
       }
       return;
     }
-    menu.replaceChildren(
+    list.replaceChildren(
       ...all.map(r => {
         if (renaming?.branchId === r.branchId) {
           return renameRow(r);
@@ -291,15 +288,7 @@ export function createBranchControl(
               .join(' · ')
           )
         );
-        const edit = el('button', 'bv-branch-rename', 'rename');
-        edit.type = 'button';
-        edit.title = 'Rename this branch';
-        edit.addEventListener('click', ev => {
-          ev.stopPropagation();
-          renaming = { branchId: r.branchId };
-          draw();
-        });
-        row.append(text, edit);
+        row.append(text);
         row.addEventListener('click', () => {
           close();
           session.selectBranch(r.branchId);

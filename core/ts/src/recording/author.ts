@@ -13,7 +13,7 @@ export interface AuthorOptions {
   clock: Clock;
   /** An AI edit to look for in a cell, by what it wrote, and its mark (the typing grouper finds and splits it). */
   expect: (cellId: string, content: AuthorContent, mark: AuthorMark) => void;
-  /** An action the AI took on a cell (none for an added one): handed on to be recorded, never matched here. */
+  /** An action the person or the AI took on a cell (an added one has no cell for the AI): handed on to be recorded, never matched here. */
   note?: (
     action: AuthorAction,
     cellId: string | undefined,
@@ -112,15 +112,18 @@ export class AuthorMarker {
   }
 
   private receive(s: AuthorSignal): void {
-    if (s.kind === 'ai') {
-      if (s.action !== undefined) {
-        this.o.note?.(
-          s.action,
-          s.cellId,
-          { hint: 'ai', confidence: s.confidence },
-          s.atMs
-        );
+    if (s.action !== undefined) {
+      this.o.note?.(
+        s.action,
+        s.cellId,
+        { hint: s.kind, confidence: s.confidence },
+        s.atMs
+      );
+      if (s.kind === 'person') {
+        return;
       }
+    }
+    if (s.kind === 'ai') {
       if (s.content !== undefined && s.cellId !== undefined) {
         this.o.expect(s.cellId, s.content, {
           hint: 'ai',

@@ -233,6 +233,8 @@ export const plugin: JupyterFrontEndPlugin<void> = {
         !('presentationMode' in app.shell)
           ? 'window'
           : 'panel',
+      panelSide: () =>
+        source?.composite.historyPanelSide === 'right' ? 'right' : 'left',
       notebookId: p => notebookIds.get(p as unknown as PanelLike),
       instanceId: p => instanceIds.get(p as unknown as PanelLike),
       switchBranch

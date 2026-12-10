@@ -38,6 +38,8 @@ export interface GhostInput {
   authors?: ReadonlyMap<string, CellAuthor>;
   /** Present while looking back: the header's "back to now" button calls it. */
   onBackToNow?: () => void;
+  /** Where the "back to now" button goes (the shell's tab row); absent: the book's head. */
+  nowSlot?: HTMLElement;
   /** Calm notes over the cells: a restart, a gap, a change from outside. */
   banners?: readonly EdgeNote[];
   /** "prompt ↗": move to the prompt of the turn that made a cell's change. */

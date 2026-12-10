@@ -171,7 +171,7 @@ function pictureReady(mount: HTMLElement): Promise<void> {
   });
 }
 
-interface RowDeps {
+export interface RowDeps {
   session: Session;
   cache: BaseCache;
   render: OutputRenderer;
@@ -182,7 +182,7 @@ interface RowDeps {
 }
 
 /** The result words and the opened detail of the rows; reads happen only for an opened row. */
-function createRowDetails(deps: RowDeps) {
+export function createRowDetails(deps: RowDeps) {
   const diffs = new Map<string, RowDiff | null | 'loading'>();
   const elements = new Map<string, HTMLElement>();
   const keyOf = (item: VersionItem) =>
