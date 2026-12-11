@@ -36,10 +36,8 @@ export interface GhostInput {
   diff?: GhostDiff;
   /** Who made each cell's latest change; a cell not in it is unknown. */
   authors?: ReadonlyMap<string, CellAuthor>;
-  /** Present while looking back: the header's "back to now" button calls it. */
-  onBackToNow?: () => void;
-  /** Where the "back to now" button goes (the shell's tab row); absent: the book's head. */
-  nowSlot?: HTMLElement;
+  /** True while looking back: marks the book's head (`data-looking-back`). */
+  lookingBack?: boolean;
   /** Calm notes over the cells: a restart, a gap, a change from outside. */
   banners?: readonly EdgeNote[];
   /** "prompt ↗": move to the prompt of the turn that made a cell's change. */

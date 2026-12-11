@@ -8,7 +8,7 @@ import * as path from 'path';
 import { TEST_IDS } from '../../../core/ts/src/viewer/testids';
 import type { Snap } from './ghost-check';
 import {
-  active, API, openBranchMenu, openMore, apiRequest, barState, closeNb, cmd, continueHere, latest, openHistory, openInPage, openNb, outline, panelFrame, ranOutputs, sel,
+  active, API, openBranchMenu, apiRequest, barState, closeNb, cmd, continueHere, latest, openHistory, openInPage, openNb, outline, panelFrame, ranOutputs, sel,
   selectBranch, setSource, showNb, showPanel, snap, stepTo, verifyAll, ROOT
 } from './helpers';
 import type { Any } from './helpers';
@@ -127,12 +127,10 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
   await cmd(p2, 'blaym-jupyter:show-history');
   const hf = panelFrame(p2);
   step = 'bind: button shown';
-  await expect(hf.getByTestId(TEST_IDS.moreButton)).toBeVisible({ timeout: 20000 }).catch(async (e: Any) => {
+  await expect(hf.getByTestId(TEST_IDS.bindButton)).toBeVisible({ timeout: 20000 }).catch(async (e: Any) => {
     const all = await (await request.get(`${API}/notebooks/${registers[registers.length - 1].explorationId}/candidates?includeAll=1`)).text();
     throw new Error(`Bind button never shown although A has events; candidates?includeAll=1: ${all}\n${String(e).slice(0, 120)}`);
   });
-  await openMore(hf);
-  await expect(hf.getByTestId(TEST_IDS.bindButton)).toBeVisible();
   await click(p2, hf.getByTestId(TEST_IDS.bindButton), 'bind: open list');
   const rows = hf.getByTestId(TEST_IDS.bindRow);
   await expect(rows.first()).toBeVisible({ timeout: 30000 });
@@ -250,8 +248,7 @@ test('binding session', async ({ page: galata, baseURL, playwright }) => {
   expect(JSON.stringify((await latest(request, wid)).notebook.cells.map((c: Any) => c.code)), 'the original history is unchanged by the copy').toBe(historyBefore);
   await cmd(page, 'blaym-jupyter:show-history');
   const hfc = page.locator(sel(TEST_IDS.historyFrame) + ':visible').contentFrame(); // the wk history tab is still open, in the background
-  await expect(hfc.getByTestId(TEST_IDS.moreButton), 'Bind offered on the copy').toBeVisible({ timeout: 30000 });
-  await openMore(hfc);
+  await expect(hfc.getByTestId(TEST_IDS.bindButton), 'Bind offered on the copy').toBeVisible({ timeout: 30000 });
   await hfc.getByTestId(TEST_IDS.bindButton).click();
   const crows = hfc.getByTestId(TEST_IDS.bindRow);
   await expect(crows.first()).toBeVisible({ timeout: 30000 });

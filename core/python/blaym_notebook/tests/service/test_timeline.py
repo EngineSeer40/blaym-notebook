@@ -10,7 +10,7 @@ import pytest
 
 from blaym_notebook_types import EventsBetweenRequest, TimelineIndexRequest
 
-from blaym_notebook.tests.history.scenario import Scenario
+from blaym_notebook.tests.history.scenario import Scenario, output_item
 from blaym_notebook.tests.service.helpers import TOKEN, Rig, replay
 
 
@@ -110,3 +110,44 @@ def test_noted_runs_and_added_cells_take_the_notes_author_in_either_order():
     assert [said(t) for t in (10, 11)] == [("insert", "person", "known")] * 2
     assert said(2)[0] == said(5)[0] == said(6)[0] == "other"
     assert "sk-" not in rig.stored()[5].payload.code
+
+
+def test_outputs_changed_marks_only_runs_whose_outputs_differ_from_before():
+    rig = Rig()
+    s = Scenario()
+    s.start(cells=[("a", "1"), ("b", "2")])  # 1
+    s.insert("p", "3", outputs=["same"])  # 2: pasted with outputs
+    r1 = s.run("a"); s.output(r1, "hello"); f1 = s.finish(r1)  # first run over no outputs: new -> true
+    r2 = s.run("a"); s.output(r2, "hello"); f2 = s.finish(r2)  # rerun, same outputs -> false
+    r3 = s.run("a"); s.output(r3, "other"); f3 = s.finish(r3)  # new outputs -> true
+    r4 = s.run("b"); f4 = s.finish(r4)  # no outputs before or after -> false
+    r5 = s.run("p"); s.output(r5, "same"); f5 = s.finish(r5)  # identical to the pasted outputs -> false
+    r6 = s.run("a")  # never finishes in the window
+    replay(rig, s.events)
+    idx = lambda **kw: rig.service.timeline_index(
+        TOKEN, TimelineIndexRequest(explorationId=rig.exp, branchId=rig.root, **kw))
+    got = idx()
+    flags = dict(zip(ticks_of(got), got.outputsChanged))
+    assert [flags[f.tick] for f in (f1, f2, f3, f4, f5)] == [True, False, True, False, False]
+    assert sum(v is not None for v in got.outputsChanged) == 5  # starts, outputs, inserts: null
+    late = idx(fromTick=f3.tick)  # folded from the line's start, emitted for the window
+    assert [v for v in late.outputsChanged if v is not None] == [True, False, False]
+    assert idx(toTick=2).outputsChanged is None  # no run ends in the window: column omitted
+
+    # Snapshots: a recorded code cell keeps its outputs (the snapshot's copy is ignored); a code cell
+    # first seen in a snapshot takes the snapshot's outputs.
+    rig2 = Rig()
+    s2 = Scenario()
+    s2.start(cells=[("k", "1")])
+    rk = s2.run("k"); s2.output(rk, "kept"); s2.finish(rk)  # recorded outputs ["kept"]
+    cells = [Scenario._cell("k", "1"), Scenario._cell("n", "2")]
+    for c, text in zip(cells, ("other", "fresh")):  # k: snapshot copy differs; n: new, with outputs
+        c["outputs"] = [{"runId": "snapshot:x", "items": [output_item(text)]}]
+    s2._emit("notebook_snapshot", {"path": "analysis.ipynb", "notebookMetadata": {}, "kernelName": "python3",
+                                   "language": "python", "cells": cells}, revs={"k": 1, "n": 1})
+    rk2 = s2.run("k"); s2.output(rk2, "kept"); fk = s2.finish(rk2)  # reproduces recorded -> false
+    rn = s2.run("n"); s2.output(rn, "fresh"); fn = s2.finish(rn)  # equals the snapshot's -> false
+    replay(rig2, s2.events)
+    got2 = rig2.service.timeline_index(TOKEN, TimelineIndexRequest(explorationId=rig2.exp, branchId=rig2.root))
+    flags2 = dict(zip(ticks_of(got2), got2.outputsChanged))
+    assert (flags2[fk.tick], flags2[fn.tick]) == (False, False)

@@ -63,8 +63,12 @@ export interface Shell {
   readonly tree: HTMLElement;
   /** The host of the prompts view. */
   readonly prompts: HTMLElement;
-  /** The tab row's slot for "back to now", handed to the ghost book. */
-  readonly nowSlot: HTMLElement;
+  /** Whether the viewer is looking back: with it, the "To Present" pill is shown on every tab. */
+  setLookingBack(on: boolean): void;
+  /** The tree's report that the present (the active branch's newest point) is out of its window. */
+  setTreePresentOff(off: boolean): void;
+  /** The "To Present" pill was clicked; the shell then scrolls the Changes or Prompts list to its newest row. */
+  onToPresent(fn: () => void): void;
   /** The host of the search view. */
   readonly search: HTMLElement;
   readonly ghost: HTMLElement;
@@ -106,14 +110,18 @@ const TAB_TITLES: Record<string, string> = {
   prompts: 'Show what was asked of the AI and the code that followed'
 };
 
+const PRESENT_TITLE =
+  'To Present: return to the latest state of this branch and show it';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** Small outline icons of the header's buttons (16 x 16, stroke only). */
 const ICON_PATHS = {
   search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
-  session: '<path d="M2 4h12M2 8h12M2 12h12"/><path d="M5 2v4M10 6v4M7 10v4"/>',
+  session: '<path d="M6 2.5C4.5 2.5 4 3 4 4.5v1.5C4 7 3.5 8 2.5 8c1 0 1.5 1 1.5 2v1.5c0 1.5.5 2 2 2"/><path d="M10 2.5c1.5 0 2 .5 2 2v1.5c0 1 .5 2 1.5 2-1 0-1.5 1-1.5 2v1.5c0 1.5-.5 2-2 2"/>',
   diff: '<path d="M3 5h10M3 11h10"/><path d="M8 2v6M5 5h6"/>',
-  more: '<circle cx="3" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="13" cy="8" r="1"/>'
+  up: '<path d="M8 13V3M4 7l4-4 4 4"/>',
+  bind: '<circle cx="5.5" cy="8" r="3"/><circle cx="10.5" cy="8" r="3"/>'
 } as const;
 
 /** An icon-only header button: the label is the tooltip and the accessible name. */
@@ -190,12 +198,8 @@ export function createShell(root: HTMLElement): Shell {
   recorder.hidden = true;
   const recorderText = document.createElement('span');
   recorder.append(recorderText);
-  const bindButton = document.createElement('button');
-  bindButton.type = 'button';
-  bindButton.className = 'bv-menu-item';
-  bindButton.setAttribute('role', 'menuitem');
-  bindButton.textContent = 'Bind records';
-  bindButton.title = 'Other histories share this notebook\'s cells';
+  const bindButton = iconButton('bind', 'Bind records');
+  bindButton.hidden = true;
   bindButton.setAttribute('data-testid', TEST_IDS.bindButton);
   let bindClicked: () => void = () => undefined;
   bindButton.addEventListener('click', () => bindClicked());
@@ -268,38 +272,6 @@ export function createShell(root: HTMLElement): Shell {
   let diffChanged: (on: boolean) => void = () => undefined;
   diffButton.addEventListener('click', () => diffChanged(!diffOn));
   grouping.append(sessionButton, diffButton);
-  // The overflow menu ("…") holds Bind records; the whole control shows only when it applies.
-  const overflow = div('bv-overflow');
-  overflow.hidden = true;
-  const overflowButton = iconButton('more', 'More');
-  overflowButton.setAttribute('data-testid', TEST_IDS.moreButton);
-  overflowButton.setAttribute('aria-haspopup', 'menu');
-  overflowButton.setAttribute('aria-expanded', 'false');
-  const overflowMenu = div('bv-overflow-menu');
-  overflowMenu.setAttribute('role', 'menu');
-  overflowMenu.hidden = true;
-  overflowMenu.append(bindButton);
-  const closeOverflow = () => {
-    overflowMenu.hidden = true;
-    overflowButton.setAttribute('aria-expanded', 'false');
-  };
-  overflowButton.addEventListener('click', () => {
-    overflowMenu.hidden = !overflowMenu.hidden;
-    overflowButton.setAttribute('aria-expanded', String(!overflowMenu.hidden));
-  });
-  bindButton.addEventListener('click', closeOverflow);
-  overflow.addEventListener('keydown', ev => {
-    if (ev.key === 'Escape' && !overflowMenu.hidden) {
-      closeOverflow();
-      overflowButton.focus();
-    }
-  });
-  document.addEventListener('pointerdown', ev => {
-    if (!overflowMenu.hidden && !overflow.contains(ev.target as Node)) {
-      closeOverflow();
-    }
-  });
-  overflow.append(overflowButton, overflowMenu);
   header.append(
     name,
     branches,
@@ -307,7 +279,7 @@ export function createShell(root: HTMLElement): Shell {
     find,
     searchButton,
     grouping,
-    overflow,
+    bindButton,
     status,
     recorder,
     about,
@@ -350,17 +322,54 @@ export function createShell(root: HTMLElement): Shell {
   collapse.addEventListener('click', () =>
     collapseChanged(!panel.classList.contains('bv-versions-collapsed'))
   );
-  // The tab row's right end: "now" (the ghost book mounts its back-to-now button here while looking back) and collapse.
+  // The tab row's right end: collapse.
   const tabActions = div('bv-tab-actions');
-  const nowSlot = div('bv-now-slot');
-  nowSlot.setAttribute('data-bv-now-slot', '');
-  tabActions.append(nowSlot, collapse);
+  tabActions.append(collapse);
   tabs.append(tabActions);
   const changes = div('bv-pane');
   const tree = div('bv-pane');
   const prompts = div('bv-pane');
   const search = div('bv-pane');
-  panel.append(tabs, changes, tree, prompts, search);
+  // One "To Present" pill for every tab, at the top of the panes' area (owned here, not by a tab).
+  const panes = div('bv-panes');
+  const presentPill = document.createElement('button');
+  presentPill.type = 'button';
+  presentPill.className = 'bv-button bv-to-present';
+  presentPill.textContent = 'To Present';
+  presentPill.hidden = true;
+  presentPill.setAttribute('data-testid', TEST_IDS.backToNow);
+  presentPill.title = PRESENT_TITLE;
+  let toPresent: () => void = () => undefined;
+  let lookingBack = false;
+  let treePresentOff = false;
+  let shownView: PanelView = 'tree';
+  // Changes and Prompts list the newest first: the present is at the top of their list.
+  const listOf = (view: PanelView): HTMLElement | null =>
+    view === 'changes'
+      ? changes.querySelector<HTMLElement>('.bv-version-list')
+      : view === 'prompts'
+        ? prompts.querySelector<HTMLElement>('.bv-prompts-list')
+        : null;
+  const updatePill = (): void => {
+    const away =
+      shownView === 'tree'
+        ? treePresentOff
+        : (listOf(shownView)?.scrollTop ?? 0) > 0;
+    // Collapsed, the panes are hidden: only looking back shows it (in the tab row's strip).
+    presentPill.hidden = !(lookingBack || (away && !isCollapsed));
+  };
+  presentPill.addEventListener('click', () => {
+    toPresent();
+    const list = listOf(shownView);
+    if (list) {
+      list.scrollTop = 0;
+    }
+    updatePill();
+  });
+  // Scroll events do not bubble; capture them from whichever list scrolls.
+  panes.addEventListener('scroll', updatePill, true);
+  panes.append(changes, tree, prompts, search, presentPill);
+  panel.append(tabs, panes);
   const main = div('bv-main');
   const ghost = div('bv-ghost');
   const details = document.createElement('details');
@@ -412,10 +421,7 @@ export function createShell(root: HTMLElement): Shell {
       about.title = label?.tooltip ?? '';
     },
     setBind(shown) {
-      overflow.hidden = !shown;
-      if (!shown) {
-        closeOverflow();
-      }
+      bindButton.hidden = !shown;
     },
     onBind(fn) {
       bindClicked = fn;
@@ -459,11 +465,24 @@ export function createShell(root: HTMLElement): Shell {
       for (const [v, b] of tabButtons) {
         b.setAttribute('aria-selected', String(v === view));
       }
+      shownView = view;
       changes.hidden = view !== 'changes';
       tree.hidden = view !== 'tree';
       prompts.hidden = view !== 'prompts';
       search.hidden = view !== 'search';
       panel.classList.toggle('bv-versions-tree', view === 'tree');
+      updatePill();
+    },
+    setLookingBack(on) {
+      lookingBack = on;
+      updatePill();
+    },
+    setTreePresentOff(off) {
+      treePresentOff = off;
+      updatePill();
+    },
+    onToPresent(fn) {
+      toPresent = fn;
     },
     onSearch(fn) {
       searched = fn;
@@ -499,6 +518,20 @@ export function createShell(root: HTMLElement): Shell {
     setCollapsed(collapsed) {
       isCollapsed = collapsed;
       panel.classList.toggle('bv-versions-collapsed', collapsed);
+      // The same pill moves to the tab row's strip while the panes are hidden.
+      if (collapsed) {
+        tabActions.prepend(presentPill);
+        // The 36 px strip is too narrow for the text: a compact up arrow stands in for it.
+        presentPill.innerHTML = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">${ICON_PATHS.up}</svg>`;
+        presentPill.setAttribute('aria-label', 'To Present');
+        presentPill.title = 'To Present';
+      } else {
+        panes.append(presentPill);
+        presentPill.textContent = 'To Present';
+        presentPill.removeAttribute('aria-label');
+        presentPill.title = PRESENT_TITLE;
+      }
+      updatePill();
       setCollapsedArrow();
       collapse.title = collapsed
         ? 'Show the side panel'
@@ -513,7 +546,6 @@ export function createShell(root: HTMLElement): Shell {
     changes,
     tree,
     prompts,
-    nowSlot,
     search,
     ghost,
     conversation,

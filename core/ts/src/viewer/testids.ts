@@ -40,7 +40,6 @@ export const TEST_IDS = Object.freeze({
   /** "Bind history" popup: the header button, the list, a row, and the buttons. */
   bindButton: "bv-bind-button",
   /** The header "More" (overflow) button that holds the Bind item. */
-  moreButton: "bv-more-button",
   bindList: "bv-bind-list",
   bindRow: "bv-bind-row",
   bindStartFresh: "bv-bind-start-fresh",

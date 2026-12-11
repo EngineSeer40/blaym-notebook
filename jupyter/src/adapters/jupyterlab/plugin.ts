@@ -235,6 +235,10 @@ export const plugin: JupyterFrontEndPlugin<void> = {
           : 'panel',
       panelSide: () =>
         source?.composite.historyPanelSide === 'right' ? 'right' : 'left',
+      highlightColour: () => {
+        const v = source?.composite.highlightColour;
+        return typeof v === 'string' && v ? v : 'cyan';
+      },
       notebookId: p => notebookIds.get(p as unknown as PanelLike),
       instanceId: p => instanceIds.get(p as unknown as PanelLike),
       switchBranch
@@ -263,8 +267,10 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       policy: policy as MetadataPolicy,
       sha256Hex,
       settings: live.observer,
-      signals: createSignals(app)
+      signals: undefined
     };
+    // one set of page listeners; each notebook's observer hears only its own signals
+    const signalSource = createSignals(app, tracker);
     const watch = (panel: PanelLike & { disposed?: unknown }): void => {
       const toggle = async (): Promise<void> => {
         const o = observers.get(panel);
@@ -293,6 +299,7 @@ export const plugin: JupyterFrontEndPlugin<void> = {
       const createObserver = (): NotebookObserver =>
         new NotebookObserver(panel, {
           ...deps,
+          signals: signalSource?.forOrigin(panel),
           election: new WebLocksElection(),
           switching: () => switching.has(panel),
           onState: s => {

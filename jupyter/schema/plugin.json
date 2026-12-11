@@ -44,6 +44,13 @@
       "description": "Which side of the history view the side panel (tree, changes) sits on, when the view is wide. Applies when the history is next opened.",
       "enum": ["left", "right"],
       "default": "left"
+    },
+    "highlightColour": {
+      "type": "string",
+      "title": "Highlight colour",
+      "description": "The colour of the selected tab, the header buttons, the branch menu, the logo and the To Present button in the history view. 'cyan' is Blaym cyan; 'system' follows JupyterLab's theme. Applies when the history is next opened.",
+      "enum": ["cyan", "magenta", "yellow", "red", "green", "blue", "orange", "system"],
+      "default": "cyan"
     }
   },
   "additionalProperties": false

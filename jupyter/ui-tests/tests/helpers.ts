@@ -645,13 +645,6 @@ export const openSearch = async (hf: Any) => {
   }
 };
 
-/** Opens the header's overflow menu (Bind records) when it is closed. */
-export const openMore = async (hf: Any) => {
-  if (!(await hf.getByTestId(TEST_IDS.bindButton).isVisible())) {
-    await hf.getByTestId(TEST_IDS.moreButton).click();
-  }
-};
-
 /** Branch from the moment being looked at, optionally with a name. */
 export const continueHere = async (page: Any, name?: string) => {
   const hf = panelFrame(page);

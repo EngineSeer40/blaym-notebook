@@ -87,7 +87,26 @@ export function promptEvents(
   let closed = false; // a pause in the code ended the current event
   let prevMs = 0;
   const startMs = new Map<string, number>(); // run id -> its run_started time
+  // A code entry stored before the prompt it carries the turn of (the chat file was read
+  // after the edit landed) belongs to that prompt's event, and nowhere else.
+  const promptTick = new Map<string, number>();
   for (const e of entries) {
+    if (e.kind === "chat_prompt" && e.chatTurnId) promptTick.set(e.chatTurnId, e.tick);
+  }
+  const early = new Map<string, ContextEntry[]>(); // turn id -> its early code entries
+  for (const e of entries) {
+    if (e.kind === "chat_prompt") {
+      continue;
+    }
+    if (!(CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind)) || !e.chatTurnId) continue;
+    if ((promptTick.get(e.chatTurnId) ?? -Infinity) > e.tick) {
+      early.set(e.chatTurnId, [...(early.get(e.chatTurnId) ?? []), e]);
+    }
+  }
+  const earlySet = new Set<ContextEntry>();
+  early.forEach((list) => list.forEach((e) => earlySet.add(e)));
+  for (const e of entries) {
+    if (earlySet.has(e)) continue;
     if (e.kind === "chat_prompt") {
       if (
         groups.length === 0 ||
@@ -121,7 +140,13 @@ export function promptEvents(
   return groups.map((g) => {
     const firstTick = g[0].tick;
     const lastTick = g[g.length - 1].tick;
-    const code = g.filter((e) => CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind));
+    const ownTurns = g.filter((e) => e.kind === "chat_prompt" && e.chatTurnId);
+    const earlyCode: ContextEntry[] = [];
+    for (const p of ownTurns) earlyCode.push(...(early.get(p.chatTurnId as string) ?? []));
+    const code = [
+      ...earlyCode,
+      ...g.filter((e) => CODE_KINDS.has(e.kind) || RUN_KINDS.has(e.kind)),
+    ];
     const messages = chat
       .filter((m) => m.addedTick >= firstTick && m.addedTick <= lastTick)
       .sort((a, b) => a.addedTick - b.addedTick)

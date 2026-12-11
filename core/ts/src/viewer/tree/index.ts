@@ -80,6 +80,8 @@ export interface TreeOptions {
   legend?: boolean;
   hidden?: string[];
   onHiddenChange?(hidden: string[]): void;
+  /** Told when the present (the viewed branch's newest point) goes out of or into the window. */
+  onPresentOff?(off: boolean): void;
 }
 
 export interface TreeView {
@@ -89,6 +91,8 @@ export interface TreeView {
   refresh(): void;
   /** Sets the grouping and draws again. */
   setMode(mode: VersionMode): void;
+  /** Scrolls the present (the viewed branch's newest point) into view. */
+  showPresent(): void;
 }
 
 export function createTree(
@@ -175,9 +179,6 @@ export function createTree(
   const ovHost = document.createElement('div');
   ovHost.className = 'bv-ov';
   const overview = createOverview(ovHost);
-  const offBtn = button('', 'Scroll back to the playhead');
-  offBtn.classList.add('bv-tree-off');
-  offBtn.hidden = true;
   const scroll = document.createElement('div');
   scroll.className = 'bv-tree-scroll';
   scroll.setAttribute('data-testid', TEST_IDS.treeScroll);
@@ -197,7 +198,7 @@ export function createTree(
   legend.hidden = options.legend !== true;
   inner.append(svg, tip);
   scroll.append(inner);
-  win.append(scroll, offBtn, legend);
+  win.append(scroll, legend);
   body.append(win, ovHost);
   root.append(bar, body);
   target.append(root);
@@ -257,6 +258,19 @@ export function createTree(
     }
     return best;
   }
+
+  /** The newest point of the viewed branch: the present. */
+  function presentMarker(): TreeMarker | null {
+    const branch = selectedBranch();
+    let best: TreeMarker | null = null;
+    for (const m of layout.markers) {
+      if (m.branchId === branch && (!best || m.tick >= best.tick)) {
+        best = m;
+      }
+    }
+    return best;
+  }
+  let reportedOff = false;
 
   function draw(): void {
     if (layout.size === 0) {
@@ -464,12 +478,11 @@ export function createTree(
       headPos: head?.pos,
       window: [posOf(v, off), posOf(v, off + v.length)]
     });
-    const side = head ? offScreen(v, off, head.pos) : null;
-    offBtn.hidden = !side;
-    if (side) {
-      offBtn.textContent =
-        side === 'start' ? 'playhead is above' : 'playhead is below';
-      offBtn.classList.toggle('bv-tree-off-end', side === 'end');
+    const present = presentMarker();
+    const presentOff = !!present && !!offScreen(v, off, present.pos);
+    if (presentOff !== reportedOff) {
+      reportedOff = presentOff;
+      options.onPresentOff?.(presentOff);
     }
     if (head) {
       const y = s.px(head.pos);
@@ -869,12 +882,6 @@ export function createTree(
     relayout();
     invalidate();
   });
-  offBtn.addEventListener('click', () => {
-    const head = playheadMarker();
-    if (head) {
-      animateTo(centerOff(vp(), head.pos));
-    }
-  });
   overview.onPick((pos, animate) => {
     reveal = false;
     const to = centerOff(vp(), pos);
@@ -931,6 +938,12 @@ export function createTree(
     },
     refresh() {
       draw();
+    },
+    showPresent() {
+      const present = presentMarker();
+      if (present) {
+        animateTo(centerOff(vp(), present.pos));
+      }
     }
   };
 }

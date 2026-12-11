@@ -46,9 +46,9 @@ const scheduler = {
 };
 
 const hostPort = windowPort();
-startTheme(window, hostPort);
-
 const params = readFragment();
+// `accent=` (the host's highlight colour setting, passed in the page address) colours the tab, header buttons, branch crumb, logo and "To Present".
+startTheme(window, hostPort, params.get("accent"));
 const explorationId = params.get("explorationId") ?? "";
 const mode = params.get("mode") === "direct" ? "direct" : "host";
 const channel =
@@ -225,9 +225,18 @@ if (app) {
     legend: params.get("legend") === "open",
     hidden: recall().hidden,
     onHiddenChange: (hidden) => remember({ hidden }),
+    onPresentOff: (off) => shell.setTreePresentOff(off),
     frames,
   });
   treeView.setMode(versionMode);
+  // "To Present": back to the latest state of the active branch, then the present into view.
+  shell.onToPresent(() => {
+    if (session.view().mode === "lookingBack") {
+      session.focus.select(null);
+    }
+    session.backToNow();
+    treeView.showPresent();
+  });
   // The view: anything unknown, a remembered `list` included, falls back to changes.
   const isView = (v: unknown): v is PanelView =>
     v === "changes" || v === "tree" || v === "prompts";
@@ -329,7 +338,6 @@ if (app) {
     },
     nameCell,
     (turnId) => prompts.open(turnId),
-    shell.nowSlot,
   );
   ghostRefresh = ghost.refresh;
   ghostShow = ghost.show;
@@ -351,6 +359,7 @@ if (app) {
   let drawnEntries: unknown;
   const renderView = () => {
     const view = session.view();
+    shell.setLookingBack(view.mode === "lookingBack");
     const result = view.shown?.result;
     const chat = result?.status === "ok" ? result.state.chat : undefined;
     const entries = timelines.viewed();

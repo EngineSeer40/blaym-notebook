@@ -56,4 +56,16 @@ describe("promptEvents", () => {
     expect(ev[3].counts).toEqual({ messages: 1, cellsChanged: 0, runs: 0, failedRuns: 0 });
     expect(ev[4].code).toEqual([]); // the run started 4 minutes after the prompt: not in the event
   });
+
+  test("an AI change stored before its prompt, carrying the prompt's turn, is in that prompt's event", () => {
+    const entries = [
+      e(4, "insert", 1 * MIN - 2000, "ai", "a", "p1"), // the chat file was read after the edit landed
+      e(5, "chat_prompt", 1 * MIN - 5000, "person", null, "p1"),
+      e(6, "chat_reply", 1 * MIN + 1000, "ai"),
+    ];
+    const chat = [m("p1", "person", 5, 1 * MIN - 5000), m("r", "agent", 6, 1 * MIN + 1000)];
+    const ev = promptEvents(entries, chat);
+    expect(ev.map((x) => x.turnIds)).toEqual([["p1"]]);
+    expect(ev[0].code.map((c) => c.tick)).toEqual([4]);
+  });
 });

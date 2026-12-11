@@ -7,9 +7,6 @@
 import type { AuthorConfidence, AuthorHint } from 'blaym-notebook-types';
 import type { ContextEntry } from './context';
 
-/** Author labels are shown in the changes rows, ghost book cells and legend. */
-export const SHOW_AUTHORS = true;
-
 export interface CellAuthor {
   author: AuthorHint;
   confidence: AuthorConfidence | null;

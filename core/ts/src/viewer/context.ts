@@ -20,6 +20,8 @@ export interface ContextEntry {
   /** The cell's place in the notebook's cell order and the cell count, when the answer has them. */
   cellIndex?: number | null;
   cellCount?: number;
+  /** On a run's finishing entry: whether its outputs differ from the cell's previous run (null when unknown). Present only when the answer has the column. */
+  outputsChanged?: boolean | null;
 }
 
 export function entryAt(index: TimelineIndexResponse, i: number): ContextEntry {
@@ -31,6 +33,9 @@ export function entryAt(index: TimelineIndexResponse, i: number): ContextEntry {
     confidence: index.confidences[i],
     cellId: index.cellIds[i],
     runId: index.runIds[i],
+    ...(index.outputsChanged
+      ? { outputsChanged: index.outputsChanged[i] }
+      : {}),
     ...(index.chatTurnIds ? { chatTurnId: index.chatTurnIds[i] } : {}),
     ...(index.cellIndexes && index.cellCounts
       ? {

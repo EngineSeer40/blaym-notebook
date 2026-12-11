@@ -297,3 +297,112 @@ describe('RecorderSession: a reload with unstable ids', () => {
     session.close();
   });
 });
+
+describe('RecorderSession: an edit made while a resync snapshot is in flight', () => {
+  test('is recorded as a cell_source_changed once the snapshot is accepted', async () => {
+    const nb = new FakeNotebook();
+    const time = new FakeTime();
+    const transport = new FakeTransport();
+    const session = new RecorderSession(nb, {
+      transport,
+      clock: time,
+      scheduler: time,
+      ids: new SeqIds('s'),
+      policy: POLICY,
+      editor: 'jupyterlab',
+      path: () => 'a.ipynb'
+    });
+    nb.list = [
+      { id: 'a', type: 'code', source: 'old', metadata: {}, outputs: [] }
+    ];
+    session.setFingerprint({ nbformat: '4.5', sourceHash: 'h' } as any);
+    await session.register();
+    await session.start('nb1');
+    time.advance(1000);
+    await settle();
+    const sent = transport.requests.length;
+    // hold the next ingest: the resync snapshot is sent but not yet accepted
+    let release!: () => void;
+    const held = new Promise<void>(r => (release = r));
+    const accepting = transport.ingestHandler;
+    transport.ingestHandler = async req => {
+      await held;
+      return accepting(req, 0);
+    };
+    (session as any).outbox.requestResync('test');
+    time.advance(6000);
+    await settle();
+    expect(
+      transport.requests
+        .slice(sent)
+        .some(r => r.events.some((e: any) => e.type === 'notebook_snapshot'))
+    ).toBe(true);
+    // the user edits while the snapshot is in flight
+    nb.list[0].source = 'new';
+    session.process();
+    release();
+    await settle();
+    time.advance(2000);
+    await settle();
+    time.advance(2000);
+    await settle();
+    const changed = transport.requests
+      .slice(sent)
+      .reduce((all: any[], r) => all.concat(r.events), [])
+      .filter((e: any) => e.type === 'cell_source_changed');
+    expect(changed.map((e: any) => e.payload.code)).toEqual(['new']);
+    session.close();
+  });
+});
+
+describe('RecorderSession: an edit made between opening and the recording start', () => {
+  test('is recorded as an edit after a start snapshot of the opened cells, and an AI expectation set before the start marks it ai', async () => {
+    const nb = new FakeNotebook();
+    const time = new FakeTime();
+    const transport = new FakeTransport();
+    let signal: ((s: any) => void) | undefined;
+    nb.list = [
+      { id: 'a', type: 'code', source: 'old', metadata: {}, outputs: [] }
+    ];
+    const session = new RecorderSession(nb, {
+      transport,
+      clock: time,
+      scheduler: time,
+      ids: new SeqIds('s'),
+      policy: POLICY,
+      editor: 'jupyterlab',
+      path: () => 'a.ipynb',
+      signals: { onSignal: f => ((signal = f), () => undefined) }
+    });
+    session.setFingerprint({ nbformat: '4.5', sourceHash: 'h' } as any);
+    await session.register();
+    // the AI's edit lands after the page opened the notebook, before the service answered
+    nb.list[0].source = 'new';
+    await session.start('nb1');
+    signal?.({
+      kind: 'ai',
+      confidence: 'known',
+      atMs: time.nowMs(),
+      cellId: 'a',
+      content: { code: 'new' }
+    });
+    session.process();
+    time.advance(1000);
+    await settle();
+    time.advance(6000);
+    await settle();
+    time.advance(6000);
+    await settle();
+    const events = transport.requests.reduce(
+      (all: any[], r) => all.concat(r.events),
+      []
+    );
+    const snap = events.find((e: any) => e.type === 'notebook_snapshot');
+    expect(snap.payload.cells.map((c: any) => c.code)).toEqual(['old']);
+    const changed = events.filter((e: any) => e.type === 'cell_source_changed');
+    expect(changed.map((e: any) => [e.payload.code, e.authorHint])).toEqual([
+      ['new', 'ai']
+    ]);
+    session.close();
+  });
+});

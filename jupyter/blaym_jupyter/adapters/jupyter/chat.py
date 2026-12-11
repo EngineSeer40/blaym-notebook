@@ -24,7 +24,7 @@ log = logging.getLogger("blaym_jupyter.chat")
 
 CHAT_SOURCE = "jupyter-ai"
 _ACTIONS = {"add_cell": "added", "insert_cell": "added", "edit_cell": "edited",
-            "write_to_cell_collaboratively": "edited", "run_cell": "ran", "delete_cell": "removed"}
+            "run_cell": "ran", "delete_cell": "removed"}
 _STATUSES = {"in_progress", "completed", "failed"}
 
 

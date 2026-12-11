@@ -93,6 +93,13 @@ export class RecorderSession {
   /** The `switched_off` gap is open: no snapshot closes it until recording is on again. */
   private goingOff = false;
   private pending: Array<Promise<unknown>> = [];
+  /**
+   * The notebook as the session first read it (at `register`). It lives until the
+   * opening's first status: if that status starts recording, the start snapshot
+   * holds this copy (not the live view) and what changed since goes through the
+   * normal path; any other status drops it. Expectations are kept while it lives.
+   */
+  private openingView?: NotebookView;
   private closed = false;
   private _state: RecorderState = { kind: 'starting' };
   private readonly disposers: Array<() => void> = [];
@@ -128,8 +135,24 @@ export class RecorderSession {
     this.fingerprint = fingerprint;
   }
 
-  /** Register with the service; a refusal is a `problem` state and no status. */
+  /**
+   * Take the opening baseline now, before any await between the notebook being
+   * ready and `register` (an edit landing in that gap must still be recorded).
+   * `register` takes it itself if this was not called.
+   */
+  noteOpened(): void {
+    if (!this.openingView && !this.recordingOn && !this.lastStatus) {
+      this.openingView = this.copyView();
+    }
+  }
+
+  /**
+   * Register with the service; a refusal is a `problem` state and no status.
+   * The first call also takes the opening baseline: the notebook before anything
+   * done while the service answers.
+   */
   async register(): Promise<NotebookStatus | undefined> {
+    this.noteOpened();
     let status: NotebookStatus;
     try {
       status = await this.deps.transport.register(this.registration());
@@ -269,7 +292,18 @@ export class RecorderSession {
     });
     this.builder = builder;
     const signals = d.signals;
-    const marker = signals
+    let marker: AuthorMarker | undefined;
+    // The grouper must exist before the marker subscribes: held AI signals are delivered synchronously on subscribe.
+    this.grouper = new TypingGrouper({
+      scheduler: d.scheduler,
+      clock: d.clock,
+      pauseMs: d.settings?.pauseMs,
+      maxMs: d.settings?.maxMs,
+      emit: (draft, author) => this.queue(draft, author),
+      mark: (id, from, to) =>
+        marker ? marker.mark(id, from, to) : { hint: 'unknown' }
+    });
+    marker = signals
       ? new AuthorMarker({
           // signals carry the editor's cell id; the marker matches Blaym ids
           signals: {
@@ -283,24 +317,19 @@ export class RecorderSession {
               )
           },
           clock: d.clock,
-          expect: (id, content, mark) =>
-            this.grouper?.expect(id, content, mark),
+          expect: (id, content, mark) => {
+            if (this.recordingOn || this.openingView) {
+              this.grouper?.expect(id, content, mark);
+            }
+          },
           note: (action, id, mark, atMs) =>
             this.queue(authorNote(action, id, atMs), mark)
         })
       : undefined;
-    if (marker) {
-      this.disposers.push(() => marker.close());
+    const made = marker;
+    if (made) {
+      this.disposers.push(() => made.close());
     }
-    this.grouper = new TypingGrouper({
-      scheduler: d.scheduler,
-      clock: d.clock,
-      pauseMs: d.settings?.pauseMs,
-      maxMs: d.settings?.maxMs,
-      emit: (draft, author) => this.queue(draft, author),
-      mark: (id, from, to) =>
-        marker ? marker.mark(id, from, to) : { hint: 'unknown' }
-    });
     this.gaps = new GapKeeper({
       ids: d.ids,
       emit: (draft, first) => this.emitGap(draft, first)
@@ -462,14 +491,32 @@ export class RecorderSession {
     });
   }
 
-  /** The snapshotter of the outbox: the notebook as it is now, and the reconciler reset to it. */
+  /** A frozen copy of the notebook as it is now (ids are assigned first). */
+  private copyView(): NotebookView {
+    this.deps.ensureIds?.();
+    const cells = JSON.parse(JSON.stringify(this.view.cells()));
+    const meta = JSON.parse(JSON.stringify(this.view.notebookMetadata()));
+    return {
+      cells: () => cells,
+      notebookMetadata: () => meta,
+      cellIdsStable: this.view.cellIdsStable
+    };
+  }
+
+  /**
+   * The snapshotter of the outbox: the notebook as it is now, and the reconciler
+   * and typing baseline reset to it. The start that follows the opening's first
+   * status snapshots the opening baseline instead; the caller's `process` then
+   * records whatever changed since through the normal path.
+   */
   snapshotNow(): Promise<RecorderEvent> {
     const builder = this.builder as EventBuilder;
     this.deps.ensureIds?.();
     if (this.lastStatus) {
       builder.noteStatus(this.lastStatus.cellRevisions);
     }
-    const view = this.view;
+    const view = this.openingView ?? this.view;
+    this.openingView = undefined;
     const v = readView(view, this.identity, this.deps.policy);
     const meta = view.notebookMetadata() as {
       kernelspec?: { name?: string; language?: string };
@@ -516,6 +563,10 @@ export class RecorderSession {
   private onStatus(status: NotebookStatus): void {
     this.lastStatus = status;
     this.deps.onStatus?.(status);
+    if (!status.recording || !status.active) {
+      // the opening did not start recording: the baseline is not for a later start
+      this.openingView = undefined;
+    }
     if (!status.recording) {
       this.recordingOn = false;
       this.setState({ kind: 'off' });
@@ -573,6 +624,8 @@ export class RecorderSession {
       this.gaps?.open('unknown');
     } else if (r.kind === 'snapshot_accepted') {
       this.gaps?.closeAll(!this.goingOff);
+      // Edits gated while the snapshot was in flight are recorded now.
+      this.process();
     }
     if (r.kind === 'paused' && r.reason === 'not_active_recorder') {
       this.recordingOn = false;

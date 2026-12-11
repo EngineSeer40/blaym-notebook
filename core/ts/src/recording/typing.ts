@@ -22,7 +22,12 @@ interface Edit {
 interface Expected {
   content: AuthorContent;
   mark: AuthorMark;
+  /** When it was set (by the clock). */
+  at: number;
 }
+
+/** How long an expectation waits for its edit. */
+const EXPECT_TTL_MS = 10_000;
 
 interface Open {
   /** Every edit of the step, oldest first, each with the cell's code after it. */
@@ -42,7 +47,7 @@ interface Open {
  * edits until that step closes (or, when no step is open, until the cell's
  * next step closes); the edit that wrote it becomes a step of its own with the
  * AI's mark, the edits before it are ended as their own step and the edits
- * after it stay open. An expectation not met by then is dropped. A step is one
+ * after it stay open. An expectation not met by then, or not met within 10 s of being set, is dropped. A step is one
  * `cell_source_changed` draft with the cell's whole new code; the builder gives
  * it its revision. A step whose code equals the last recorded code
  * (typed, then undone) is not emitted.
@@ -86,7 +91,7 @@ export class TypingGrouper {
     const now = this.o.clock.nowMs();
     let s = this.open.get(cellId);
     if (s === undefined) {
-      s = { edits: [], firstAt: now, expected: this.waiting.get(cellId) ?? [] };
+      s = { edits: [], firstAt: now, expected: this.live(this.waiting.get(cellId)) };
       this.waiting.delete(cellId);
       this.open.set(cellId, s);
       s.max = this.o.scheduler.setTimeout(
@@ -104,6 +109,7 @@ export class TypingGrouper {
     );
     const step = s;
     const i = step.edits.length - 1;
+    step.expected = this.live(step.expected);
     const hit = step.expected.findIndex(x =>
       this.wroteEdit(cellId, step, i, x)
     );
@@ -114,12 +120,12 @@ export class TypingGrouper {
 
   /** An AI edit that wrote `content` in a cell, landed already or still to come. */
   expect(cellId: string, content: AuthorContent, mark: AuthorMark): void {
-    const x = { content, mark };
+    const x = { content, mark, at: this.o.clock.nowMs() };
     const s = this.open.get(cellId);
     if (s === undefined) {
       // code the cell already holds brings no edit to wait for
       if (!('code' in content && this.recorded.get(cellId) === content.code)) {
-        this.waiting.set(cellId, [...(this.waiting.get(cellId) ?? []), x]);
+        this.waiting.set(cellId, [...this.live(this.waiting.get(cellId)), x]);
       }
       return;
     }
@@ -129,7 +135,14 @@ export class TypingGrouper {
         return;
       }
     }
+    s.expected = this.live(s.expected);
     s.expected.push(x);
+  }
+
+  /** The expectations not yet older than their lifetime. */
+  private live(list: Expected[] | undefined): Expected[] {
+    const now = this.o.clock.nowMs();
+    return (list ?? []).filter(x => now - x.at < EXPECT_TTL_MS);
   }
 
   /** The run's code is about to be sent: the version that runs is always kept. */

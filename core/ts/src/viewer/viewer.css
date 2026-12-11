@@ -18,6 +18,10 @@
   --bv-btn-on-hover: color-mix(in srgb, var(--bv-fg) 22%, transparent);
   /* Text of a button that is on. */
   --bv-btn-on-text: var(--bv-fg);
+  /* The host's highlight colour setting (set by the theme code; this is the default). */
+  --bv-accent: var(--bv-primary);
+  /* A light wash of the accent: the current and hovered row of the branch menu. */
+  --bv-accent-tint: color-mix(in srgb, var(--bv-accent) 16%, transparent);
   /* Width of the side panel in the wide layout, the same for every tab. */
   --bv-panel-width: 380px;
   /* Scroll bars: thin, from the theme. */
@@ -102,8 +106,7 @@ body {
 .bv-logo {
   flex: none;
   margin-left: auto;
-  color: var(--bv-fg);
-  opacity: 0.7;
+  color: var(--bv-accent);
   pointer-events: none;
 }
 
@@ -209,8 +212,8 @@ body {
 }
 
 .bv-tab[aria-selected='true'] {
-  border-bottom-color: var(--bv-primary);
-  color: var(--bv-fg);
+  border-bottom-color: var(--bv-accent);
+  color: var(--bv-accent);
 }
 
 .bv-tab:disabled {
@@ -224,13 +227,40 @@ body {
   margin-left: auto;
 }
 
-.bv-now-slot {
+/* The side panel's panes; the "To Present" pill floats at the top of their area. */
+.bv-panes {
+  position: relative;
   display: flex;
-  align-items: center;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.bv-now-slot:empty {
+.bv-versions-collapsed .bv-panes {
   display: none;
+}
+
+.bv-versions-collapsed .bv-to-present {
+  position: static;
+  padding: 2px 4px;
+  box-shadow: none;
+}
+
+.bv-versions-collapsed .bv-to-present svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.bv-to-present {
+  position: absolute;
+  top: 6px;
+  right: 24px;
+  z-index: 2;
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--bv-fg) 30%, transparent);
 }
 
 .bv-tab:focus-visible,
@@ -276,10 +306,6 @@ body {
   .bv-versions-collapsed .bv-tab-actions {
     flex-direction: column;
     margin-left: 0;
-  }
-
-  .bv-versions-collapsed .bv-back-to-now {
-    padding: 2px 4px;
   }
 
   .bv-body {
@@ -1396,18 +1422,6 @@ body {
   overflow: hidden;
 }
 
-.bv-tree-off {
-  position: absolute;
-  top: 6px;
-  right: 8px;
-  box-shadow: 0 1px 4px color-mix(in srgb, var(--bv-fg) 30%, transparent);
-}
-
-.bv-tree-off-end {
-  top: auto;
-  bottom: 6px;
-}
-
 .bv-ov {
   position: relative;
   flex: none;
@@ -1733,7 +1747,14 @@ body {
 
 .bv-branch-row:hover,
 .bv-branch-row[aria-selected='true'] {
-  background: var(--bv-highlight);
+  background: var(--bv-accent-tint);
+}
+
+.bv-branch-row:hover .bv-branch-note,
+.bv-branch-row[aria-selected='true'] .bv-branch-note,
+.bv-branch-row:hover .bv-branch-why,
+.bv-branch-row[aria-selected='true'] .bv-branch-why {
+  color: var(--bv-fg);
 }
 
 .bv-branch-editing {
@@ -1783,13 +1804,6 @@ body {
   color: var(--bv-primary);
 }
 
-
-.bv-back-to-now {
-  flex: none;
-  padding: 2px 8px;
-  color: var(--bv-primary);
-  font-size: 11px;
-}
 
 .bv-book-head .bv-label {
   font-size: 11px;
@@ -1865,7 +1879,7 @@ body {
 
 :is(
     button[aria-pressed='true']:not(.bv-tree-btn),
-    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-tree-off)
+    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-to-present)
   ):not(:disabled) {
   background-color: var(--bv-btn-on);
   color: var(--bv-btn-on-text);
@@ -1878,7 +1892,7 @@ body {
 
 :is(
     button[aria-pressed='true']:not(.bv-tree-btn),
-    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-tree-off)
+    button[aria-expanded='true']:not(.bv-collapse, .bv-tab, .bv-tree-btn, .bv-to-present)
   ):not(:disabled):hover {
   background-color: var(--bv-btn-on-hover);
 }
@@ -1930,6 +1944,10 @@ body {
   display: none;
 }
 
+.bv-icon-btn[hidden] {
+  display: none;
+}
+
 .bv-icon-btn {
   display: inline-flex;
   flex: none;
@@ -1957,32 +1975,6 @@ body {
   display: flex;
   flex: none;
   align-items: center;
-}
-
-.bv-overflow {
-  position: relative;
-  flex: none;
-}
-
-.bv-overflow[hidden] {
-  display: none;
-}
-
-.bv-overflow-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 10;
-  min-width: 160px;
-  margin-top: 2px;
-  padding: 3px 0;
-  border: 1px solid var(--bv-border);
-  background: var(--bv-bg);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
-}
-
-.bv-overflow-menu[hidden] {
-  display: none;
 }
 
 .bv-menu-item {
@@ -2131,4 +2123,41 @@ body {
 /* The first prompt of the selected Prompt > Code event, in the conversation region. */
 .bv-chat-focus {
   box-shadow: inset 2px 0 0 var(--bv-primary);
+}
+
+/* The highlight colour (--bv-accent): header right-hand buttons, branch crumb, To Present. */
+.bv-header .bv-icon-btn:hover:not(:disabled),
+.bv-header .bv-icon-btn:is([aria-pressed='true'], [aria-expanded='true']):not(:disabled) {
+  color: var(--bv-accent);
+}
+
+.bv-branch-button,
+.bv-branch-button:hover:not(:disabled),
+.bv-to-present,
+.bv-to-present:hover:not(:disabled) {
+  color: var(--bv-accent);
+}
+
+/* --bv-accent, continued: the open branch crumb, side-panel tab hover, the branch menu,
+   the tree control bar, header menu items. Placed after the shared button rules. */
+button.bv-branch-button[aria-expanded='true']:not(:disabled) {
+  color: var(--bv-accent);
+}
+
+.bv-tab:hover:not(:disabled, [aria-selected='true']) {
+  color: var(--bv-accent);
+}
+
+.bv-branch-row:hover .bv-branch-name,
+.bv-branch-row[aria-selected='true'] .bv-branch-name {
+  color: var(--bv-accent);
+}
+
+.bv-tree-btn:hover:not(:disabled),
+.bv-tree-btn[aria-pressed='true'] {
+  color: var(--bv-accent);
+}
+
+.bv-tree-btn[aria-pressed='true'] {
+  border-color: var(--bv-accent);
 }

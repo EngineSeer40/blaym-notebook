@@ -5,7 +5,7 @@ import type {
   RunState
 } from 'blaym-notebook-types';
 import { chip } from '../context';
-import { SHOW_AUTHORS, UNKNOWN_AUTHOR } from '../authors';
+import { UNKNOWN_AUTHOR } from '../authors';
 import { promptLink } from '../turns';
 import type { CellAuthor } from '../authors';
 import { latestOutputs } from '../diff';
@@ -324,9 +324,7 @@ export function updateCard(
   const who = input.authors?.get(cell.cellId) ?? UNKNOWN_AUTHOR;
   const whoChip = authorChip(who);
   whoChip.setAttribute('data-author', who.author);
-  if (SHOW_AUTHORS) {
-    side.append(whoChip);
-  }
+  side.append(whoChip);
   if (who.author === 'ai' && who.chatTurnId && input.onPrompt) {
     side.append(promptLink(who.chatTurnId, input.onPrompt));
   }

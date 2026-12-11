@@ -7,10 +7,9 @@
  * height). Reads the entries and the focus state; changes nothing but through
  * the session.
  */
-import { SHOW_AUTHORS } from './authors';
 import type { ContextEntry } from './context';
 import type { Session } from './session';
-import { versions as versionItems } from './modes';
+import { isVisibleChange, versions as versionItems } from './modes';
 import type { VersionItem, VersionMode } from './modes';
 import type { CellNamer } from './cellname';
 import { TEST_IDS } from './testids';
@@ -92,9 +91,6 @@ const QUIET_UNKNOWN = /^(run_|chat_|kernel_|snapshot$|branch_|gap$)/;
 
 /** The author chip; absent for an unknown author on run, chat, snapshot and kernel rows. */
 function authorChip(item: VersionItem): HTMLElement | null {
-  if (!SHOW_AUTHORS) {
-    return null;
-  }
   if (item.author === 'unknown' && QUIET_UNKNOWN.test(item.kind)) {
     return null;
   }
@@ -318,7 +314,9 @@ export function createVersions(
     newestFirst = versionItems(entries, {
       mode,
       cellName: options.cellName
-    }).reverse();
+    })
+      .filter(isVisibleChange)
+      .reverse();
     draw();
   }
 
@@ -375,7 +373,9 @@ export function createVersions(
       newestFirst = versionItems(entries, {
         mode,
         cellName: options.cellName
-      }).reverse();
+      })
+        .filter(isVisibleChange)
+        .reverse();
       // New items come in at the top: keep the rows the user is looking at in place.
       if (before > 0 && list.scrollTop > 0) {
         list.scrollTop += (newestFirst.length - before) * ROW_HEIGHT;

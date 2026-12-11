@@ -11,6 +11,7 @@
 import type { HostPort, ThemeMessage } from './host';
 import {
   DIFF_TOKENS,
+  highlightOf,
   KIND_TOKENS,
   SHAPE_TOKENS,
   THEME_TOKENS,
@@ -18,6 +19,7 @@ import {
 } from './tokens';
 export {
   DIFF_TOKENS,
+  highlightOf,
   JP_VARIABLES,
   KIND_TOKENS,
   SHAPE_TOKENS,
@@ -33,6 +35,8 @@ export interface ThemeSource {
   /** Which host names `values` is keyed by; `fallback` uses none. */
   from: 'jp' | 'vscode' | 'fallback';
   values: Record<string, string>;
+  /** The `accent=` setting; missing means Blaym cyan. */
+  accent?: string | null;
 }
 
 /** Sets every `--bv-*` token and `data-bv-theme` on `root`. A missing value uses the kind's fallback. */
@@ -55,6 +59,11 @@ export function applyTheme(root: HTMLElement, source: ThemeSource): void {
   for (const k of SHAPE_TOKENS) {
     root.style.setProperty(k.token, k[source.kind]);
   }
+  root.style.setProperty(
+    '--bv-accent',
+    highlightOf(source.accent ?? null, source.kind === 'dark') ??
+      'var(--bv-primary)'
+  );
   root.setAttribute('data-bv-theme', source.kind);
 }
 
@@ -85,7 +94,11 @@ function vscodeKind(body: HTMLElement): ThemeKind | undefined {
  * message wins, then a VS Code body class, then `prefers-color-scheme`.
  * Returns a function that stops watching.
  */
-export function startTheme(win: Window, port: HostPort): () => void {
+export function startTheme(
+  win: Window,
+  port: HostPort,
+  accent: string | null = null
+): () => void {
   const doc = win.document;
   const root = doc.documentElement;
   let fromHost: ThemeMessage | undefined;
@@ -95,7 +108,8 @@ export function startTheme(win: Window, port: HostPort): () => void {
       applyTheme(root, {
         kind: fromHost.kind,
         from: 'jp',
-        values: fromHost.values ?? {}
+        values: fromHost.values ?? {},
+        accent
       });
       return;
     }
@@ -108,14 +122,15 @@ export function startTheme(win: Window, port: HostPort): () => void {
           values[t.vscode] = style.getPropertyValue(t.vscode);
         }
       }
-      applyTheme(root, { kind, from: 'vscode', values });
+      applyTheme(root, { kind, from: 'vscode', values, accent });
       return;
     }
     const dark = win.matchMedia('(prefers-color-scheme: dark)').matches;
     applyTheme(root, {
       kind: dark ? 'dark' : 'light',
       from: 'fallback',
-      values: {}
+      values: {},
+      accent
     });
   };
 

@@ -168,3 +168,32 @@ export const SHAPE_TOKENS: readonly {
 
 /** The `--jp-*` names a JupyterLab host sends in `blaym:theme`. */
 export const JP_VARIABLES: readonly string[] = THEME_TOKENS.map(t => t.jp);
+
+/**
+ * Each named highlight colour (the `accent=` setting) as `[light, dark]` hsl
+ * values, hue near the name. Every value reaches WCAG contrast of at least
+ * 4.5:1 as text on the side panel (`--bv-shade` fallback: light
+ * `hsl(200 11% 94%)`, dark `hsl(200 11% 11%)`), as close to the pure hue as
+ * that allows; the ratio sits beside each value. `cyan` is the default.
+ */
+const ACCENTS: Readonly<Record<string, readonly [string, string]>> = {
+  cyan: ['hsl(172 100% 24%)', 'hsl(172 100% 50%)'], // 4.59, 13.21
+  magenta: ['hsl(300 100% 38%)', 'hsl(300 100% 50%)'], // 4.53, 5.41
+  yellow: ['hsl(46 100% 26%)', 'hsl(55 100% 50%)'], // 4.75, 13.73 (light nudged to amber)
+  red: ['hsl(0 100% 43%)', 'hsl(0 100% 58%)'], // 4.58, 4.52
+  green: ['hsl(125 100% 25%)', 'hsl(125 100% 50%)'], // 4.53, 12.37
+  blue: ['hsl(215 100% 47%)', 'hsl(215 100% 58%)'], // 4.52, 4.63
+  orange: ['hsl(20 100% 38%)', 'hsl(28 100% 50%)'] // 4.56 (light deeper orange-red), 6.38
+};
+
+/**
+ * The colour for the `--bv-accent` token from the `accent=` address parameter:
+ * the named colour's value for the theme; `system` gives null (use the host's
+ * `--bv-primary`); missing or unknown gives cyan.
+ */
+export function highlightOf(param: string | null, dark: boolean): string | null {
+  if (param === 'system') {
+    return null;
+  }
+  return (ACCENTS[param ?? ''] ?? ACCENTS.cyan)[dark ? 1 : 0];
+}

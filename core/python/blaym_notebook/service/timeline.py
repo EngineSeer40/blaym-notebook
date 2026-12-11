@@ -101,3 +101,64 @@ class CellFold:
         elif cell in order and t in ("cell_source_changed", "cell_type_changed"):
             index = order.index(cell)
         return index, len(order)
+
+
+def _hashes(outputs) -> list[str]:
+    """The ordered content hashes of snapshot-style `RunOutputs` groups."""
+    return [i.contentHash for group in (outputs or []) for i in group.items]
+
+
+def _is_code(obj) -> bool:
+    return getattr(obj.cellType, "value", obj.cellType) == "code"
+
+
+class OutputsFold:
+    """Folds a branch's line, in tick order, into one verdict per run-finishing entry: did the
+    run's outputs differ (content hashes, in order) from the cell's outputs just before the run?
+    `True`/`False` on a finishing entry, `None` elsewhere. Pure: `observe` takes events one by one."""
+
+    def __init__(self) -> None:
+        self.cells: dict[str, list[str]] = {}  # a cell's current output hashes
+        self.runs: dict[str, tuple[str, list[str]]] = {}  # run id -> (cell id, its hashes so far)
+        self.waiting: set[str] = set()  # runs whose clear takes effect on their next output
+
+    def observe(self, event) -> bool | None:
+        t, p = event.type, event.payload
+        if t in ("notebook_snapshot", "changed_outside_editor"):
+            # As the rebuilder: a code cell already known keeps its recorded outputs (the snapshot's
+            # are ignored), a new code cell takes the snapshot's, any other cell has none.
+            self.cells = {
+                c.cellId: (self.cells[c.cellId] if c.cellId in self.cells else _hashes(c.outputs))
+                if _is_code(c) else []
+                for c in p.cells}
+        elif t == "cell_type_changed" and not _is_code(p):
+            self.cells[p.cellId] = []
+        elif t == "cell_inserted":
+            self.cells[p.cellId] = [i.contentHash for i in (p.outputs or [])]
+        elif t == "cell_deleted":
+            self.cells.pop(p.cellId, None)
+        elif t == "cell_outputs_cleared":
+            self.cells[p.cellId] = []
+        elif t == "run_started":
+            self.runs[p.runId] = (p.cellId, [])
+        elif t in ("output_added", "output_replaced") and p.runId in self.runs:
+            hashes = self.runs[p.runId][1]
+            if t == "output_added" and p.runId in self.waiting:  # only an added output ends a "clear and wait"
+                self.waiting.discard(p.runId)
+                hashes.clear()
+            if t == "output_added":
+                hashes.insert(min(p.outputIndex, len(hashes)), p.item.contentHash)
+            elif p.outputIndex < len(hashes):
+                hashes[p.outputIndex] = p.item.contentHash
+        elif t == "outputs_cleared" and p.runId in self.runs:
+            if p.wait:
+                self.waiting.add(p.runId)
+            else:
+                self.runs[p.runId][1].clear()
+        elif t == "run_finished" and p.runId in self.runs:
+            cell, hashes = self.runs.pop(p.runId)
+            self.waiting.discard(p.runId)
+            changed = hashes != self.cells.get(cell, [])
+            self.cells[cell] = hashes
+            return changed
+        return None

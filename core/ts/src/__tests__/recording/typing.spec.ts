@@ -55,6 +55,20 @@ describe('TypingGrouper', () => {
     expect(codes(out)).toEqual(['1', '12', 'q']);
   });
 
+  test('an AI-edit expectation marks a matching step inside 10 s and no longer after', () => {
+    const hintAfter = (waitMs: number) => {
+      const { time, out, g } = make();
+      g.baseline('c', '');
+      g.expect('c', { code: 'x = 1' }, { hint: 'ai', confidence: 'known' });
+      time.advance(waitMs);
+      g.edit('c', 'x = 1');
+      g.flushAll();
+      return out.map(o => o.a.hint);
+    };
+    expect(hintAfter(9_999)).toEqual(['ai']);
+    expect(hintAfter(10_001)).toEqual(['unknown']);
+  });
+
   test('property: the last edit before a run, a save, a hide or a takeover is never lost', () => {
     const action = fc.oneof(
       fc.record({

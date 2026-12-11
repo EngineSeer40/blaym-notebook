@@ -38,6 +38,8 @@ export interface VersionItem {
   marks: ChangeMark[];
   /** Where the first cell sat in the notebook when its first entry happened, if the index says. */
   cellIndex?: number | null;
+  /** For a run: the finishing entry's verdict on whether its outputs changed (null: unknown). */
+  outputsChanged?: boolean | null;
 }
 
 const TONE: Record<string, ChangeMark['tone']> = {
@@ -204,6 +206,9 @@ export function appendEntries(
 
 /**
  * Drops recording gaps where nothing could have been lost. The index carries no gap reason, so the test is the state: a gap stays only while it is still open (nothing after it) or when a change from outside Jupyter is the next thing recorded; a restart, a branch switch or Blaym's own start-up leaves no such change and makes no point.
+ *
+ * Gaps where nothing was lost are hidden on purpose (owner, 2026-12-11, C27). If a future
+ * edge needs them shown (for example their reason in the index), this is the place.
  */
 export function withoutQuietGaps(
   index: readonly ContextEntry[]
@@ -261,6 +266,9 @@ export function versions(
       extend(runItem, e);
       if (isRun) {
         runItem.kind = e.kind;
+        if (e.outputsChanged !== undefined) {
+          runItem.outputsChanged = e.outputsChanged;
+        }
       }
       continue;
     }
@@ -290,6 +298,16 @@ export function versions(
     shown.push(item);
   });
   return shown;
+}
+
+/**
+ * Whether an item belongs in the Changes list. Owner: "Changes is for code or cell output changes, plots or visuals too. Anything that can be considered a diff or a visible change." Chat prompts and replies never pass (they live in Prompts); a run passes unless its outputs are known to be unchanged; everything else (edits, structure, restarts, edges, unknown kinds) passes.
+ */
+export function isVisibleChange(item: VersionItem): boolean {
+  if (item.kind === 'chat_prompt' || item.kind === 'chat_reply') {
+    return false;
+  }
+  return item.outputsChanged !== false;
 }
 
 /** More than this with nothing recorded ends a session. */

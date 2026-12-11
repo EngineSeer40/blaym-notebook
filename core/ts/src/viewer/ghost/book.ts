@@ -53,15 +53,11 @@ interface Book {
   cards: Map<string, Card>;
   /** The head's own elements, created once and updated in place. */
   label: HTMLElement;
-  /** The "now" (back to now) button, shown while looking back, in the tab row. */
-  button: HTMLButtonElement;
   /** The fixed place at the header's end where the loading tag may appear. */
   slot: HTMLElement;
   loadingTimer?: number;
   /** The place taken before cells were replaced, kept while the book shows only a message. */
   place?: Place;
-  /** The latest `onBackToNow`, read by the button. */
-  onBackToNow?: () => void;
 }
 
 const books = new WeakMap<HTMLElement, Book>();
@@ -77,15 +73,6 @@ function createBook(): Book {
   book.append(head, cells);
   const label = el('span', 'bv-label');
   label.setAttribute('data-testid', TEST_IDS.bookLabel);
-  const button = el(
-    'button',
-    'bv-button bv-back-to-now',
-    'now'
-  ) as HTMLButtonElement;
-  button.type = 'button';
-  button.setAttribute('data-testid', TEST_IDS.backToNow);
-  button.title = 'Back to now: return to the latest state of this branch';
-  button.setAttribute('aria-label', 'back to now');
   const made: Book = {
     el: book,
     head,
@@ -93,10 +80,8 @@ function createBook(): Book {
     cells,
     cards: new Map(),
     label,
-    button,
     slot: el('span', 'bv-loading-slot')
   };
-  button.addEventListener('click', () => made.onBackToNow?.());
   return made;
 }
 
@@ -168,7 +153,6 @@ export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
     books.set(target, book);
     target.replaceChildren(book.el);
   }
-  book.onBackToNow = input.onBackToNow;
   book.label.textContent = input.header;
   if (input.tick !== undefined) {
     book.label.setAttribute('data-tick', String(input.tick));
@@ -178,16 +162,7 @@ export function renderGhostBook(target: HTMLElement, input: GhostInput): void {
   if (!book.label.parentElement) {
     book.head.append(book.label);
   }
-  book.head.toggleAttribute('data-looking-back', !!input.onBackToNow);
-  if (input.onBackToNow) {
-    // The shell's tab row slot holds the button; without one it stays in the head.
-    const home = input.nowSlot ?? book.head;
-    if (book.button.parentElement !== home) {
-      home.append(book.button);
-    }
-  } else {
-    book.button.remove();
-  }
+  book.head.toggleAttribute('data-looking-back', !!input.lookingBack);
   if (input.banners?.length) {
     book.banners.replaceChildren(
       ...input.banners.map(n => edgeBanner(n.kind, n.text))

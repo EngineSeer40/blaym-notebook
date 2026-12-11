@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-import { THEME_TOKENS, startTheme } from '../../viewer/theme';
+import { THEME_TOKENS, highlightOf, startTheme } from '../../viewer/theme';
 import type { HostMessageEvent, HostPort } from '../../viewer/host';
 
 function setup() {
@@ -73,4 +73,12 @@ it('follows host message, then VS Code class, then prefers-color-scheme', async 
   expect(attr()).toBe('light');
   expect(bg()).toBe(tok('--bv-bg').light);
   v.stop();
+});
+
+test('highlightOf: per-colour value for the theme, system is null, unknown is cyan', () => {
+  expect(highlightOf('magenta', false)).toBe('hsl(300 100% 38%)');
+  expect(highlightOf('orange', true)).toBe('hsl(28 100% 50%)');
+  expect(highlightOf('system', true)).toBeNull();
+  expect(highlightOf(null, false)).toBe('hsl(172 100% 24%)');
+  expect(highlightOf('purple', true)).toBe('hsl(172 100% 50%)');
 });

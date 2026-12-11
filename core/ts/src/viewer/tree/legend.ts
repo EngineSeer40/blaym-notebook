@@ -1,5 +1,4 @@
 /** The Legend of the tree: one checkbox per drawn kind and the author key. */
-import { SHOW_AUTHORS } from '../authors';
 import { LABELS } from '../context';
 import { renderIcon } from '../icons';
 import { LEGEND_ICON } from './constants';
@@ -84,19 +83,17 @@ export function buildLegend(
     label.append(box, kindIcon(kind), text);
     legend.append(label);
   }
-  if (SHOW_AUTHORS) {
-    legend.append(heading('Author'));
-    for (const [text, icon] of [
-      ['User or unknown: nothing added', kindIcon('insert')],
-      ['AI, known: sparkle corner', kindIcon('run_error', true)],
-      ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
-    ] as const) {
-      const row = document.createElement('div');
-      const span = document.createElement('span');
-      span.textContent = text;
-      row.append(icon, span);
-      legend.append(row);
-    }
+  legend.append(heading('Author'));
+  for (const [text, icon] of [
+    ['User or unknown: nothing added', kindIcon('insert')],
+    ['AI, known: sparkle corner', kindIcon('run_error', true)],
+    ['AI, guess: sparkle and dashed ring', kindIcon('run_error', true, true)]
+  ] as const) {
+    const row = document.createElement('div');
+    const span = document.createElement('span');
+    span.textContent = text;
+    row.append(icon, span);
+    legend.append(row);
   }
   legendBtn.addEventListener('click', () => {
     legend.hidden = !legend.hidden;

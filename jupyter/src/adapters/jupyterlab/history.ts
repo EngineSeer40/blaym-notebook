@@ -30,6 +30,8 @@ export interface HistoryDeps {
   placement: () => string;
   /** `left` or `right` (the setting `historyPanelSide`); passed to the viewer in its address. */
   panelSide: () => string;
+  /** The setting `highlightColour`; passed to the viewer in its address as `accent`. */
+  highlightColour: () => string;
   /** The Blaym id (the history's `explorationId`) of a notebook, once it is registered. */
   notebookId: (panel: HistoryPanel) => string | undefined;
   /** This tab's recorder id when it holds the notebook. */
@@ -44,13 +46,14 @@ export interface HistoryDeps {
   ) => Promise<SwitchResult>;
 }
 
-function viewerUrl(id: string, side: string): string {
+function viewerUrl(id: string, side: string, accent: string): string {
   const base = `${PageConfig.getBaseUrl()}blaym-jupyter/api`;
   const fragment = new URLSearchParams({
     explorationId: id,
     mode: 'direct',
     base,
-    ...(side === 'right' ? { side } : {})
+    ...(side === 'right' ? { side } : {}),
+    accent
   });
   return `${base}/viewer/index.html#${fragment.toString()}`;
 }
@@ -148,7 +151,11 @@ export class HistoryViews {
       this.deps.app.shell.activateById(open.id);
       return;
     }
-    const url = viewerUrl(id, this.deps.panelSide());
+    const url = viewerUrl(
+      id,
+      this.deps.panelSide(),
+      this.deps.highlightColour()
+    );
     if (this.deps.placement() === 'window') {
       const win = window.open(url, '_blank');
       if (win) {

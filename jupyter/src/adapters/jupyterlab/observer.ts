@@ -217,6 +217,8 @@ export class NotebookObserver {
     this.session.resetIdentity();
     this.ensureIds();
     this.attach();
+    // the baseline is taken before the first await: an edit made while the fingerprint is computed is still recorded
+    this.session.noteOpened();
     this.session.setFingerprint(await this.computeFingerprint());
     const status = await this.session.register();
     if (!status) {

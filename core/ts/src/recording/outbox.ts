@@ -350,12 +350,13 @@ export class Outbox {
     const remove = new Set<string>();
     let pausedFor: 'not_active_recorder' | 'unauthorized' | undefined;
     let resync: string | undefined;
+    let snapshotAccepted = false;
     outcomes.forEach((out, i) => {
       const event = batch[i];
       if (out.status === 'accepted') {
         if (event.type === 'notebook_snapshot') {
           this.refusedSnapshots = 0;
-          this.o.onReport?.({ kind: 'snapshot_accepted' });
+          snapshotAccepted = true;
         }
         remove.add(event.eventId);
         this.targetBranchId = out.branchId;
@@ -392,6 +393,9 @@ export class Outbox {
       }
     });
     this.removeEvents(remove);
+    if (snapshotAccepted) {
+      this.o.onReport?.({ kind: 'snapshot_accepted' });
+    }
     if (pausedFor !== undefined) {
       this.paused = true;
       this.o.onReport?.({ kind: 'paused', reason: pausedFor });

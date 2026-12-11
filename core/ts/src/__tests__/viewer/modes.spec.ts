@@ -1,5 +1,5 @@
 import type { ContextEntry } from '../../viewer/context';
-import { appendEntries, sessions, versions } from '../../viewer/modes';
+import { appendEntries, isVisibleChange, sessions, versions } from '../../viewer/modes';
 
 let tick = 0;
 const e = (kind: string, over: Partial<ContextEntry> = {}): ContextEntry => ({
@@ -127,5 +127,28 @@ describe('viewer version modes', () => {
     expect(items[0].marks.map(m => m.tone)).toEqual(['added', 'changed']);
     // versions() drops the quiet gap (an edit follows, nothing from outside), so one split less.
     expect(versions(index, { mode: 'sessions' })).toHaveLength(4);
+  });
+
+  test('Changes keeps code, changed or unknown runs and restarts, and drops chat and unchanged runs', () => {
+    const index = [
+      e('chat_prompt', { author: 'person' }),
+      e('chat_reply', { author: 'ai' }),
+      e('edit', { cellId: 'c1' }),
+      e('run_started', { cellId: 'c1', runId: 'a' }),
+      e('run_ok', { cellId: 'c1', runId: 'a', outputsChanged: false }),
+      e('run_started', { cellId: 'c1', runId: 'b' }),
+      e('run_ok', { cellId: 'c1', runId: 'b', outputsChanged: true }),
+      e('run_started', { cellId: 'c1', runId: 'c' }),
+      e('run_ok', { cellId: 'c1', runId: 'c', outputsChanged: null }),
+      e('kernel_restart')
+    ];
+    const all = versions(index, { mode: 'grouped' });
+    expect(all).toHaveLength(7);
+    expect(all.filter(isVisibleChange).map(i => i.kind)).toEqual([
+      'edit',
+      'run_ok',
+      'run_ok',
+      'kernel_restart'
+    ]);
   });
 });
