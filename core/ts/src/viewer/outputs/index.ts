@@ -6,86 +6,40 @@
  * no script), a sanitised table for HTML, a labelled placeholder for the rest.
  * Recorded code is never run and no history text is `innerHTML`'d.
  */
-import type { OutputItem } from 'blaym-notebook-types';
-import Plotly from 'plotly.js-dist-min';
-import { crossfade, spinAfter } from './crossfade';
-import { renderOutputText } from './ghost';
-import type { OutputRenderer } from './ghost';
-import { renderIcon } from './icons';
-import { sanitizeTable } from './sanitize';
-import { placeholderKind } from './frames';
-import type { SizeMemory } from './frames';
+import type { OutputItem } from "blaym-notebook-types";
+import { crossfade, spinAfter } from "../crossfade";
+import { renderOutputText } from "../ghost";
+import type { OutputRenderer } from "../ghost";
+import { renderIcon } from "../icons";
+import { placeholderKind } from "../frames";
+import type { SizeMemory } from "../frames";
+import { outputKind } from "./kind";
+import type { Bundle, OutputKind } from "./kind";
+import { plotlyDrawer } from "./plotly";
 
-const IMAGES = ['image/png', 'image/jpeg', 'image/gif'];
-const SVG = 'image/svg+xml';
-const PLAIN = 'text/plain';
-const HTML = 'text/html';
-const PLOTLY = 'application/vnd.plotly.v1+json';
-
-type Bundle = Record<string, unknown>;
-
-interface PlotlyFigure {
-  data: Plotly.Data[];
-  layout: Partial<Plotly.Layout>;
-}
-
-function plotlyFigure(value: unknown): PlotlyFigure | undefined {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-  const figure = value as { data?: unknown; layout?: unknown };
-  if (!Array.isArray(figure.data)) {
-    return undefined;
-  }
-  return {
-    data: figure.data as Plotly.Data[],
-    layout:
-      figure.layout && typeof figure.layout === 'object'
-        ? (figure.layout as Partial<Plotly.Layout>)
-        : {}
-  };
-}
+const PLAIN = "text/plain";
 
 /** What a fetched blob holds: the MIME bundle, or null when it could not be read. */
 async function load(
   fetchBlob: (hash: string) => Promise<ArrayBuffer>,
-  hash: string
+  hash: string,
 ): Promise<Bundle | null> {
   try {
     const json: unknown = JSON.parse(
-      new TextDecoder().decode(await fetchBlob(hash))
+      new TextDecoder().decode(await fetchBlob(hash)),
     );
     const data =
-      json && typeof json === 'object'
+      json && typeof json === "object"
         ? (json as { data?: unknown }).data
         : undefined;
-    return data && typeof data === 'object' ? (data as Bundle) : null;
+    return data && typeof data === "object" ? (data as Bundle) : null;
   } catch {
     return null;
   }
 }
 
-/** A text value: a string, or nbformat's list of lines. */
-function textOf(v: unknown): string | undefined {
-  if (typeof v === 'string') {
-    return v;
-  }
-  return Array.isArray(v) && v.every(x => typeof x === 'string')
-    ? v.join('')
-    : undefined;
-}
-
-function bytesOf(base64: string): Uint8Array {
-  const bin = atob(base64.replace(/\s/g, ''));
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
-  }
-  return out;
-}
-
 function div(className: string, text?: string): HTMLDivElement {
-  const e = document.createElement('div');
+  const e = document.createElement("div");
   e.className = className;
   if (text !== undefined) {
     e.textContent = text;
@@ -97,19 +51,19 @@ function placeholder(
   mime: string,
   title: string | undefined,
   kind: string,
-  word?: string
+  word?: string,
 ): HTMLElement {
-  const box = div('bv-placeholder bv-out-placeholder');
+  const box = div("bv-placeholder bv-out-placeholder");
   box.append(renderIcon(kind, null, null, 14));
-  const m = document.createElement('span');
-  m.className = 'bv-out-mime';
+  const m = document.createElement("span");
+  m.className = "bv-out-mime";
   m.textContent = word ?? mime;
   if (word) {
     box.title = mime;
   }
   box.append(m);
   if (title) {
-    const t = document.createElement('span');
+    const t = document.createElement("span");
     t.textContent = title;
     box.append(t);
   }
@@ -129,35 +83,35 @@ export interface OutputRendererOptions {
 export function createQuickOutputRenderer(sizes: SizeMemory): OutputRenderer {
   return (item, mount) => {
     const kind = placeholderKind(item);
-    mount.setAttribute('data-output-type', item.outputType);
+    mount.setAttribute("data-output-type", item.outputType);
     const mimes = item.mimeTypes;
     const word =
-      kind === 'chart'
-        ? mimes.some(m => m.startsWith('image/'))
-          ? 'Image'
-          : 'Chart'
-        : kind === 'table'
-          ? 'Table'
-          : mimes.length > 0 && mimes.every(m => m.startsWith('text/'))
-            ? 'Text'
-            : 'Output';
+      kind === "chart"
+        ? mimes.some((m) => m.startsWith("image/"))
+          ? "Image"
+          : "Chart"
+        : kind === "table"
+          ? "Table"
+          : mimes.length > 0 && mimes.every((m) => m.startsWith("text/"))
+            ? "Text"
+            : "Output";
     const box = placeholder(
       mimes[0] ?? item.outputType,
       item.searchText || undefined,
-      kind === 'chart' ? 'chart' : 'other',
-      `${word}${item.searchText ? ' ·' : ''}`
+      kind === "chart" ? "chart" : "other",
+      `${word}${item.searchText ? " ·" : ""}`,
     );
-    box.classList.add('bv-out-quick');
+    box.classList.add("bv-out-quick");
     box.style.setProperty(
-      'min-height',
-      `${sizes.heightOf(item.contentHash, kind)}px`
+      "min-height",
+      `${sizes.heightOf(item.contentHash, kind)}px`,
     );
     mount.append(box);
   };
 }
 
 export function createOutputRenderer(
-  options: OutputRendererOptions
+  options: OutputRendererOptions,
 ): OutputRenderer {
   const cache = new Map<string, Promise<Bundle | null>>();
   // The blob URLs of the images drawn into each mount, revoked on release.
@@ -181,7 +135,7 @@ export function createOutputRenderer(
   function purgePlot(mount: HTMLElement): void {
     const plot = plots.get(mount);
     if (plot) {
-      Plotly.purge(plot);
+      plotlyDrawer.release(plot);
       plots.delete(mount);
     }
   }
@@ -195,10 +149,10 @@ export function createOutputRenderer(
   function image(
     blob: Blob,
     label: string,
-    mount: HTMLElement
+    mount: HTMLElement,
   ): HTMLImageElement {
-    const img = document.createElement('img');
-    img.className = 'bv-out-img';
+    const img = document.createElement("img");
+    img.className = "bv-out-img";
     img.alt = label;
     const url = URL.createObjectURL(blob);
     urls.set(mount, [...(urls.get(mount) ?? []), url]);
@@ -206,63 +160,48 @@ export function createOutputRenderer(
     return img;
   }
 
-  /** The element for a loaded bundle, or null to keep the preview. */
+  /** The element for a decided kind. */
   function draw(
+    kind: OutputKind,
     item: OutputItem,
-    data: Bundle,
-    mount: HTMLElement
-  ): HTMLElement | null {
+    mount: HTMLElement,
+  ): HTMLElement {
     const title = item.searchText || undefined;
-    for (const mime of IMAGES) {
-      const v = textOf(data[mime]);
-      if (v !== undefined) {
-        try {
-          return image(
-            new Blob([bytesOf(v)], { type: mime }),
-            title ?? mime,
-            mount
-          );
-        } catch {
-          return placeholder(mime, title, 'chart');
-        }
+    switch (kind.kind) {
+      case "plotly":
+        return draw(kind.fallback, item, mount);
+      case "image":
+        return image(
+          new Blob([kind.bytes], { type: kind.mime }),
+          title ?? kind.mime,
+          mount,
+        );
+      case "svg":
+        return image(
+          new Blob([kind.text], { type: "image/svg+xml" }),
+          title ?? "chart",
+          mount,
+        );
+      case "table":
+        kind.table.className = "bv-out-table";
+        return kind.table;
+      case "text": {
+        const pre = document.createElement("pre");
+        pre.className = "bv-out-text";
+        pre.textContent = kind.text;
+        return pre;
       }
+      case "placeholder":
+        return placeholder(kind.mime, title, kind.icon, kind.word);
+      case "nothing":
+        return div("bv-out-nothing");
     }
-    const svg = textOf(data[SVG]);
-    if (svg !== undefined) {
-      return image(new Blob([svg], { type: SVG }), title ?? 'chart', mount);
-    }
-    const plain = textOf(data[PLAIN]);
-    const html = textOf(data[HTML]);
-    if (html !== undefined) {
-      const table = sanitizeTable(html);
-      if (table) {
-        table.className = 'bv-out-table';
-        return table;
-      }
-    }
-    const other = Object.keys(data).find(k => k !== PLAIN && k !== HTML);
-    if (other !== undefined && !(html !== undefined && plain !== undefined)) {
-      return placeholder(
-        other,
-        title,
-        /plotly|chart/.test(other) ? 'chart' : 'other'
-      );
-    }
-    if (plain !== undefined) {
-      const pre = document.createElement('pre');
-      pre.className = 'bv-out-text';
-      pre.textContent = plain;
-      return pre;
-    }
-    const mime =
-      other ?? (html !== undefined ? HTML : (item.mimeTypes[0] ?? 'unknown'));
-    return placeholder(mime, title, 'other');
   }
 
   async function fill(
     item: OutputItem,
     mount: HTMLElement,
-    still: boolean
+    still: boolean,
   ): Promise<void> {
     let pending = cache.get(item.contentHash);
     if (!pending) {
@@ -276,13 +215,13 @@ export function createOutputRenderer(
       if (released.has(mount)) {
         return;
       }
-      if (mount.querySelector('.bv-out-quick')) {
+      if (mount.querySelector(".bv-out-quick")) {
         // A held placeholder gives way to the preview.
         mount.replaceChildren();
         renderOutputText(item, mount);
       }
       if (!item.truncated) {
-        mount.append(div('bv-truncated', 'full content unavailable'));
+        mount.append(div("bv-truncated", "full content unavailable"));
       }
       return;
     }
@@ -290,67 +229,32 @@ export function createOutputRenderer(
       return;
     }
     // The old picture keeps its blob URL until the new one has taken its place.
-    const figure = plotlyFigure(data[PLOTLY]);
+    const kind = outputKind(item, data);
+    const label = item.searchText || "Plotly chart";
     let picture: HTMLImageElement | undefined;
-    if (figure && still) {
-      // A still picture of the whole figure at its own size; the box scales it down.
-      try {
-        const { width, height } = figure.layout;
-        const src = await Plotly.toImage(
-          { data: figure.data, layout: figure.layout },
-          {
-            format: 'svg',
-            width: typeof width === 'number' ? width : 700,
-            height: typeof height === 'number' ? height : 450
-          }
-        );
-        picture = document.createElement('img');
-        picture.className = 'bv-out-img bv-out-plotly-still';
-        picture.alt = item.searchText || 'Plotly chart';
-        picture.setAttribute('role', 'img');
-        picture.setAttribute('aria-label', item.searchText || 'Plotly chart');
-        picture.src = src;
-      } catch {
-        picture = undefined;
-      }
+    if (kind.kind === "plotly" && still) {
+      picture = await plotlyDrawer.still(kind.figure, label);
       if (released.has(mount)) {
         return;
       }
     }
-    if (figure && !still) {
-      const chart = div('bv-out-plotly');
-      // A fixed box: the width follows the panel, the height is the figure's own.
-      const height =
-        typeof figure.layout.height === 'number' ? figure.layout.height : 450;
-      chart.style.height = `${height}px`;
-      chart.setAttribute('role', 'img');
-      chart.setAttribute('aria-label', item.searchText || 'Plotly chart');
+    if (kind.kind === "plotly" && !still) {
+      const chart = plotlyDrawer.box(kind.figure, label);
       const olds = Array.from(mount.children);
       mount.append(chart);
       try {
-        await Plotly.newPlot(
-          chart,
-          figure.data,
-          { ...figure.layout, height },
-          {
-            responsive: true,
-            displayModeBar: false
-          }
-        );
+        await plotlyDrawer.live(chart, kind.figure);
       } catch {
-        Plotly.purge(chart);
+        plotlyDrawer.release(chart);
         chart.remove();
         if (released.has(mount)) {
           return;
         }
-        const fallback = draw(item, data, mount);
-        if (fallback) {
-          mount.replaceChildren(fallback);
-        }
+        mount.replaceChildren(draw(kind.fallback, item, mount));
         return;
       }
       if (released.has(mount)) {
-        Plotly.purge(chart);
+        plotlyDrawer.release(chart);
         chart.remove();
         return;
       }
@@ -362,7 +266,7 @@ export function createOutputRenderer(
     }
     const before = urls.get(mount);
     urls.delete(mount);
-    const shown = picture ?? draw(item, data, mount);
+    const shown = picture ?? draw(kind, item, mount);
     if (shown instanceof HTMLImageElement) {
       // Decoded off screen: the old content stays until the new one can be drawn at once.
       const stopSpin = spinAfter(mount);
@@ -377,25 +281,21 @@ export function createOutputRenderer(
         return;
       }
     }
-    if (shown) {
-      const olds = Array.from(mount.children);
-      if (olds.length > 0) {
-        mount.append(shown);
-        await crossfade(mount, olds, shown, Promise.resolve());
-      } else {
-        mount.replaceChildren(shown);
-      }
-      revokeUrls(before);
-      measure(item, mount);
+    const olds = Array.from(mount.children);
+    if (olds.length > 0) {
+      mount.append(shown);
+      await crossfade(mount, olds, shown, Promise.resolve());
     } else {
-      revokeUrls(before);
+      mount.replaceChildren(shown);
     }
+    revokeUrls(before);
+    measure(item, mount);
   }
 
   function fadeIn(els: Element[]): void {
-    els.forEach(e => e.classList.add('bv-out-fade'));
+    els.forEach((e) => e.classList.add("bv-out-fade"));
     window.requestAnimationFrame(() =>
-      els.forEach(e => e.classList.add('bv-in'))
+      els.forEach((e) => e.classList.add("bv-in")),
     );
   }
 
@@ -408,11 +308,11 @@ export function createOutputRenderer(
   }
 
   function whenVisible(mount: HTMLElement, run: () => void): void {
-    if (typeof IntersectionObserver === 'undefined') {
+    if (typeof IntersectionObserver === "undefined") {
       run();
       return;
     }
-    viewer ??= new IntersectionObserver(entries => {
+    viewer ??= new IntersectionObserver((entries) => {
       for (const e of entries) {
         const go = e.isIntersecting ? waiting.get(e.target) : undefined;
         if (go) {
@@ -429,15 +329,15 @@ export function createOutputRenderer(
   const render: OutputRenderer = (item, mount, mode) => {
     const still = mode?.still === true;
     // A mount that holds a quick placeholder keeps its size until the content is in.
-    const held = mount.querySelector('.bv-out-quick') !== null;
+    const held = mount.querySelector(".bv-out-quick") !== null;
     const inline =
-      item.outputType === 'stream' ||
-      item.outputType === 'error' ||
-      (item.preview !== '' && item.mimeTypes.every(m => m === PLAIN));
+      item.outputType === "stream" ||
+      item.outputType === "error" ||
+      (item.preview !== "" && item.mimeTypes.every((m) => m === PLAIN));
     released.delete(mount);
     if (still) {
       stills.add(mount);
-      mount.style.removeProperty('min-height');
+      mount.style.removeProperty("min-height");
     } else {
       stills.delete(mount);
     }
@@ -446,7 +346,7 @@ export function createOutputRenderer(
       mount,
       inline
         ? Promise.resolve()
-        : new Promise<void>(done => settle.set(mount, done))
+        : new Promise<void>((done) => settle.set(mount, done)),
     );
     if (!held || inline) {
       mount.replaceChildren();
@@ -461,14 +361,14 @@ export function createOutputRenderer(
       // Until the content has loaded the box keeps the height last drawn for it.
       const known = still ? undefined : options.sizes?.known(item.contentHash);
       if (known && !held) {
-        mount.style.setProperty('min-height', `${known}px`);
+        mount.style.setProperty("min-height", `${known}px`);
       }
       whenVisible(mount, () => {
         void fill(item, mount, still).finally(() => settle.get(mount)?.());
       });
     }
   };
-  render.release = mount => {
+  render.release = (mount) => {
     released.add(mount);
     waiting.delete(mount);
     viewer?.unobserve(mount);
@@ -477,6 +377,6 @@ export function createOutputRenderer(
     purgePlot(mount);
     revoke(mount);
   };
-  render.ready = mount => readiness.get(mount) ?? Promise.resolve();
+  render.ready = (mount) => readiness.get(mount) ?? Promise.resolve();
   return render;
 }
