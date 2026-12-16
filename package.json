@@ -1,0 +1,12 @@
+{
+    "name": "blaym-notebook",
+    "private": true,
+    "workspaces": [
+        "core/ts",
+        "jupyter",
+        "vscode"
+    ],
+    "scripts": {
+        "test": "(cd core/ts && npx jest) && (cd jupyter && npx jest)"
+    }
+}

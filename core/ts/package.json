@@ -1,0 +1,27 @@
+{
+    "name": "blaym-notebook-core",
+    "version": "0.1.0",
+    "description": "Editor-neutral core of Blaym for notebooks: recording and navigation",
+    "license": "Apache-2.0",
+    "private": true,
+    "main": "lib/index.js",
+    "types": "lib/index.d.ts",
+    "files": [
+        "lib/**/*"
+    ],
+    "scripts": {
+        "build": "tsc",
+        "clean": "rimraf lib tsconfig.tsbuildinfo",
+        "test": "jest",
+        "build:viewer": "node scripts/build-viewer.js"
+    },
+    "dependencies": {
+        "blaym-notebook-types": "link:../../../blaym-notebook-types",
+        "d3": "7.9.2",
+        "plotly.js-dist-min": "^4.3.1"
+    },
+    "devDependencies": {
+        "@types/d3": "7.4.3",
+        "esbuild": "0.28.2"
+    }
+}

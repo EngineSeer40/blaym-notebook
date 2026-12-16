@@ -1,0 +1,8 @@
+# built programs
+bin/
+python/blaym_kernel/bin/
+/blaym-kernel
+*.test
+/coverage.out
+/coverage.html
+*.prof

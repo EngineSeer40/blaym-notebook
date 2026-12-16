@@ -1,0 +1,86 @@
+name: Go kernel release
+
+# Publishes blaym-kernel (Linux x86_64 wheel). Tag `go-kernel-v<version>` to run it.
+on:
+  push:
+    tags: ["go-kernel-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-kernel/go.mod
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Install build and test tools
+        run: pip install wheel hatchling pytest jupyter_client
+
+      - name: Go tests
+        working-directory: go-kernel
+        run: go test ./...
+
+      - name: Build the wheel
+        env:
+          UV_OFFLINE: "0"
+        run: ci/build-go-kernel.sh dist
+
+      - name: Package tests
+        # Run from the package folder so the repo's root conftest.py (Jupyter server plugins) is not loaded.
+        run: |
+          pip install --no-deps dist/blaym_kernel-*.whl
+          cd go-kernel/python && python -m pytest -q
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publish
+          path: dist/blaym_kernel-*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi-kernel
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create or update the GitHub Release
+        run: |
+          VERSION="${GITHUB_REF_NAME#go-kernel-v}"
+          printf '%s\n\n%s\n\n%s\n' \
+            "Optional Go kernel recorder for Blaym (experimental, Linux x86_64)." \
+            "Install: \`pip install 'blaym-jupyter[go-kernel]'\`" \
+            "PyPI: https://pypi.org/project/blaym-kernel/$VERSION/" > notes.md
+          FLAGS=()
+          if [[ "$VERSION" =~ (a|b|rc|dev) ]]; then FLAGS+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Go kernel $VERSION" --notes-file notes.md "${FLAGS[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Go kernel $VERSION" --notes-file notes.md --latest=false "${FLAGS[@]}"
+          fi

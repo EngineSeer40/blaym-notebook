@@ -1,0 +1,12 @@
+Blaym for Jupyter, blaym-kernel
+Copyright 2026 Gary Pate
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The bundled blaym-kernel binary is built from this project's Go code (go-kernel/) and
+links these Go modules (see go-kernel/go.mod), all under the BSD-3-Clause licence:
+  github.com/go-zeromq/zmq4 v0.17.0, Copyright 2018 The go-zeromq Authors
+  golang.org/x/sync v0.7.0, Copyright 2009 The Go Authors
+  golang.org/x/text v0.15.0, Copyright 2009 The Go Authors
+github.com/go-zeromq/goczmq/v4 v4.2.2 is listed in go.mod but not linked (the binary is
+built with CGO_ENABLED=0).

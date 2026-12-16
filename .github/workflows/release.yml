@@ -1,0 +1,116 @@
+name: Release
+
+# Release order: tag blaym-notebook-types first (its own repo), then tag this repo.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out this repo
+        uses: actions/checkout@v4
+        with:
+          path: blaym-notebook
+
+      - name: Check out the contracts repo beside it
+        uses: actions/checkout@v4
+        with:
+          repository: EngineSeer40/blaym-notebook-types
+          path: blaym-notebook-types
+
+      - uses: astral-sh/setup-uv@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build the contracts package
+        working-directory: blaym-notebook-types
+        run: |
+          npm ci
+          npx tsc
+
+      - name: Install packages
+        working-directory: blaym-notebook
+        run: |
+          uv sync
+          uv pip install hatchling
+          uv run jlpm install --immutable
+
+      - name: Build the release packages
+        working-directory: blaym-notebook
+        env:
+          UV_OFFLINE: "0"
+        run: ci/build.sh
+
+      # blaym-notebook-types is published from its own repo, so it is left out here.
+      - name: Keep only this repo's packages
+        working-directory: blaym-notebook
+        run: |
+          mkdir ../publish
+          cp dist/blaym_notebook-* dist/blaym_jupyter-* ../publish/
+          ls -l ../publish
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publish
+          path: publish/
+          if-no-files-found: error
+
+  publish-core:
+      needs: build
+      runs-on: ubuntu-latest
+      environment: pypi
+      permissions:
+        id-token: write
+      steps:
+        - uses: actions/download-artifact@v4
+          with:
+            name: publish
+            path: all/
+        - run: mkdir dist && cp all/blaym_notebook-* dist/
+        - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-jupyter:
+    needs: publish-core
+    runs-on: ubuntu-latest
+    environment: pypi-jupyter
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: publish
+          path: all/
+      - run: mkdir dist && cp all/blaym_jupyter-* dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: publish-jupyter
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or update the GitHub Release
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          {
+            ci/release-notes.sh "$VERSION"
+            echo
+            echo "Install: https://pypi.org/project/blaym-jupyter/$VERSION/"
+          } > notes.md
+          FLAGS=()
+          if [[ "$VERSION" =~ (a|b|rc|dev) ]]; then FLAGS+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "$VERSION" --notes-file notes.md "${FLAGS[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$VERSION" --notes-file notes.md "${FLAGS[@]}"
+          fi

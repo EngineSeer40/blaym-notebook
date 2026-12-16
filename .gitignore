@@ -1,0 +1,168 @@
+*.bundle.*
+lib/
+node_modules/
+*.log
+.eslintcache
+.stylelintcache
+*.egg-info/
+.ipynb_checkpoints
+.blaym-notebook/
+.blaym-capture/
+*.tsbuildinfo
+jupyter/blaym_jupyter/labextension
+# Version file is handled by hatchling
+jupyter/blaym_jupyter/_version.py
+jupyter/ui-tests/node_modules
+
+# Integration tests
+jupyter/ui-tests/test-results/
+jupyter/ui-tests/playwright-report/
+# Local developer launchers and the demo's working copy: never committed
+jupyter/run-notebook.sh
+jupyter/run-lab.sh
+jupyter/run-lab-ai.sh
+jupyter/run-lab-capture.sh
+/demo/
+
+# Created by https://www.gitignore.io/api/python
+# Edit at https://www.gitignore.io/?templates=python
+
+### Python ###
+# Virtual environments
+.venv
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+#  Usually these files are written by a python script from a template
+#  before PyInstaller builds the exe, so as to inject date/other infos into it.
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage/
+coverage.xml
+*.cover
+.hypothesis/
+.pytest_cache/
+
+# Translations
+*.mo
+*.pot
+
+# Scrapy stuff:
+.scrapy
+
+# Sphinx documentation
+docs/_build/
+
+# PyBuilder
+target/
+
+# pyenv
+.python-version
+
+# celery beat schedule file
+celerybeat-schedule
+
+# SageMath parsed files
+*.sage.py
+
+# Spyder project settings
+.spyderproject
+.spyproject
+
+# Rope project settings
+.ropeproject
+
+# Mr Developer
+.mr.developer.cfg
+.project
+.pydevproject
+
+# mkdocs documentation
+/site
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre type checker
+.pyre/
+
+# End of https://www.gitignore.io/api/python
+
+# OSX files
+.DS_Store
+
+# Yarn cache
+.yarn/
+
+# Blaym
+.venv/
+dist/
+/jupyter/blaym_jupyter/labextension
+junit.xml
+/core/python/blaym_notebook/viewer_static/viewer.js
+/core/python/blaym_notebook/viewer_static/viewer.css
+
+# Local files, not part of the project
+.claude/
+.ai/
+AGENTS.md
+CLAUDE.md
+AGENT-ARCHITECTURE-HANDOFF.md
+docs/
+probes/
+
+# VS Code extension build output
+vscode/out/
+# Generated design-harness bundle
+core/ts/harness/harness.js
+
+# Viewer design harness and its recorded fixtures: local only
+core/ts/harness/
+core/ts/scripts/build-harness.js
+core/python/blaym_notebook/testing/viewer_fixtures.py
+fixtures/viewer/
+/scripts/
+.venv-ai/
+blaym-demo/
