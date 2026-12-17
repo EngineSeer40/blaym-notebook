@@ -12,6 +12,7 @@ from blaym_notebook.recording.chat_watcher import ChatWatcher
 from .test_contents import history, make_notebook, settle, start_recording
 
 FIXTURE = Path(__file__).parent / "ai_add_and_run.chat"  # a real chat: add a cell to wr.ipynb, run it
+FIXTURE_330 = FIXTURE.with_name("ai_add_and_run_330.chat")  # the same chat as Jupyter AI 3.3.0 lays it out
 NEW_CELL = "f31bf089-8192-4a81-bbfc-400b1c0814c3"  # the id Jupyter gave the added cell
 
 
@@ -85,6 +86,33 @@ def test_messages_after_a_prompt_carry_its_turn_until_the_next_prompt(tmp_path):
     assert [m.turn_id for m in messages] == [first["id"], first["id"], "p2", "p2"]
     (call,) = messages[3].tool_calls
     assert (call["action"], call["cellId"], call["code"]) == ("added", "c9", "print(2)")
+
+
+def test_a_330_chat_gives_the_same_tool_calls_as_a_320_chat(tmp_path):
+    def read(fixture):
+        shutil.copy(fixture, tmp_path / "a.chat")
+        messages = JupyterAiReader(Registry(), tmp_path)(tmp_path / "a.chat").get("nb-1", [])
+        return [(m.message_id, m.tool_calls) for m in messages]
+
+    old = read(FIXTURE)
+    assert any(calls for _, calls in old) and read(FIXTURE_330) == old
+
+
+def test_an_added_cell_takes_the_results_id_and_notebook_path_links_a_chat(tmp_path):
+    def read(title, raw_input, result):
+        call = {"toolCallId": "t", "title": f"mcp__jupyter__{title}", "status": "completed",
+                "rawInput": raw_input, "rawOutput": json.dumps({"result": result})}
+        components = {"application/vnd.jupyter.chat.components": {"toolCalls": [call]}}
+        message = {"id": "m", "sender": "bot", "body": "", "mime_model": {"metadata": components}}
+        (tmp_path / "d.chat").write_text(json.dumps({"messages": [message]}))
+        ((got,),) = [m.tool_calls for m in JupyterAiReader(Registry(), tmp_path)(tmp_path / "d.chat")["nb-1"]]
+        return got
+
+    beside = {"file_path": "wr.ipynb", "cell_id": "neighbour", "content": "print(2)"}
+    for title in ("add_cell", "insert_cell"):
+        assert read(title, beside, {"cellId": NEW_CELL})["cellId"] == "c9"
+        assert "cellId" not in read(title, beside, {})
+    read("read_notebook_cells", {"notebook_path": "wr.ipynb"}, [])
 
 
 def test_a_half_written_chat_keeps_the_last_good_read(tmp_path):

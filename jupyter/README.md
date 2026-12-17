@@ -60,7 +60,7 @@ The Go kernel recorder currently supports Linux x86_64 only. On other systems th
 
 Switching branches starts a fresh kernel, so you will need to re-run your cells.
 
-If you use Jupyter AI, its chat (prompts, replies and tool calls, with secrets hidden) is read from the chat file and recorded once it touches a notebook that is recording. The Prompts tab links each prompt to the changes that followed.
+If you use Jupyter AI, its chat (prompts, replies and tool calls, with secrets hidden) is read from the chat file and recorded once it touches a notebook that is recording. The Prompts tab links each prompt to the changes that followed. Tested with Jupyter AI 3.2.0 and 3.3.0.
 
 ## Documentation
 
