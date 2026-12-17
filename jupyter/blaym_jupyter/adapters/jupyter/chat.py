@@ -2,10 +2,14 @@
 
 A `.chat` file is plain JSON (`messages`, `users`, `attachments`, `metadata`); nothing from
 `jupyterlab_chat` or `jupyter_ai` is imported. A chat touches a notebook when the notebook is
-attached to it or any of its tool calls (reads included) names the notebook as its `file_path`; the
-notebook is found through the registry, and only recorded notebooks are linked. The chat is read
+attached to it or any of its tool calls (reads included) names the notebook as its `file_path` or
+`notebook_path`; the notebook is found through the registry, and only recorded notebooks are linked. The chat is read
 whole for each notebook it touches. A reply or tool-call message belongs to the turn of the latest
 prompt before it (a prompt is its own turn); queued prompts are not untangled.
+
+A message's tool calls are laid out in one of two ways, and one file can hold both: Jupyter AI
+3.2.0 writes `metadata.tool_calls` with snake_case keys, 3.3.0 writes
+`mime_model.metadata["application/vnd.jupyter.chat.components"].toolCalls` with camelCase keys.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ CHAT_SOURCE = "jupyter-ai"
 _ACTIONS = {"add_cell": "added", "insert_cell": "added", "edit_cell": "edited",
             "run_cell": "ran", "delete_cell": "removed"}
 _STATUSES = {"in_progress", "completed", "failed"}
+_COMPONENTS = "application/vnd.jupyter.chat.components"
+_CAMEL = {"toolCallId": "tool_call_id", "rawInput": "raw_input", "rawOutput": "raw_output"}
 
 
 def _json(value: Any) -> Any:
@@ -43,6 +49,15 @@ def _text(value: Any) -> Optional[str]:
     return value if isinstance(value, str) else json.dumps(value)
 
 
+def _tool_calls(message: dict[str, Any]) -> list[dict[str, Any]]:
+    """A message's raw tool calls from either layout, with the 3.2.0 keys."""
+    calls = (message.get("metadata") or {}).get("tool_calls")
+    if calls:
+        return calls
+    components = ((message.get("mime_model") or {}).get("metadata") or {}).get(_COMPONENTS) or {}
+    return [{_CAMEL.get(k, k): v for k, v in c.items()} for c in components.get("toolCalls") or []]
+
+
 class JupyterAiReader:
     """`ChatReader` for `.chat` files under `base_dir`."""
 
@@ -52,8 +67,7 @@ class JupyterAiReader:
     def __call__(self, path: Path) -> dict[str, list[ChatMessage]]:
         chat = json.loads(path.read_bytes())
         raw_messages = chat["messages"]
-        calls = [(m, [self._call(c) for c in (m.get("metadata") or {}).get("tool_calls") or []])
-                 for m in raw_messages]
+        calls = [(m, [self._call(c) for c in _tool_calls(m)]) for m in raw_messages]
         notebooks: dict[str, str] = {}  # notebook id -> its path, for the notebooks the chat touches
         paths = [a.get("value") for a in (chat.get("attachments") or {}).values()
                  if isinstance(a, dict) and a.get("type") == "notebook"]
@@ -78,12 +92,16 @@ class JupyterAiReader:
         out = _json(raw.get("raw_output"))
         result = out.get("result") if isinstance(out, dict) else None
         title = raw.get("title") or ""
+        action = _ACTIONS.get(title.rsplit("__", 1)[-1], "other")
+        cell = result.get("cellId") if isinstance(result, dict) else None
+        if action != "added":  # an add's input `cell_id` is the neighbour it is placed next to
+            cell = inp.get("cell_id") or cell
         return {
             "id": raw.get("tool_call_id") or title, "title": title,
             "status": raw.get("status") if raw.get("status") in _STATUSES else "in_progress",
-            "action": _ACTIONS.get(title.rsplit("__", 1)[-1], "other"),
-            "path": inp.get("file_path"),
-            "cell": inp.get("cell_id") or (result.get("cellId") if isinstance(result, dict) else None),
+            "action": action,
+            "path": inp.get("file_path") or inp.get("notebook_path"),
+            "cell": cell,
             "code": inp.get("content") if isinstance(inp.get("content"), str) else None,
             "output": _text(raw.get("raw_output")),
         }

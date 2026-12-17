@@ -75,6 +75,8 @@ jobs:
             path: all/
         - run: mkdir dist && cp all/blaym_notebook-* dist/
         - uses: pypa/gh-action-pypi-publish@release/v1
+          with:
+            skip-existing: true
 
   publish-jupyter:
     needs: publish-core

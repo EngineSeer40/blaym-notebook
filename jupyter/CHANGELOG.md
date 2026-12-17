@@ -61,3 +61,9 @@ Known issues:
 - Plotly outputs are stored without the PNG copy JupyterLab adds in the page; history still draws the chart.
 - Right after a change made outside Jupyter, the history briefly shows the page's older version.
 - Small outputs come back simplified after a branch switch (a stream as plain output, an error as one line).
+
+## 0.1.1
+
+- Chats from Jupyter AI 3.3.0 are now recorded with their tool calls. 0.1.0 could not read them: it recorded such a chat only if the notebook was attached to it.
+- Cells the AI adds now link to the prompt that asked for them.
+- Tested with Jupyter AI 3.2.0 and 3.3.0.
